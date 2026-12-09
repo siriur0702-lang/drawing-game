@@ -430,9 +430,15 @@ io.on('connection', socket=>{
     if(!name?.trim()) return;
     const room=rooms.get(code);
     if(!room) { emit('err','找不到房間，請確認房號'); return; }
+    // 強制將同名的舊連線標記為斷線（zombie connection 處理）
+    for(const [oldId,p] of room.players) {
+      if(p.name===name.trim() && oldId!==socket.id && p.connected) {
+        p.connected=false; p.dcAt=p.dcAt||Date.now();
+      }
+    }
     // reconnect check
     for(const [oldId,p] of room.players) {
-      if(p.name===name.trim() && !p.connected && p.dcAt && Date.now()-p.dcAt<30000) {
+      if(p.name===name.trim() && !p.connected && oldId!==socket.id) {
         room.players.delete(oldId);
         const oi=room.order.indexOf(oldId);
         if(oi>=0) room.order[oi]=socket.id;

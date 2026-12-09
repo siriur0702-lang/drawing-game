@@ -576,7 +576,14 @@ socket.on('joined',d=>{
   if(d.reconnected) addChat({type:'system',text:'已重新連線，分數保留 ✅'});
 });
 socket.on('err',msg=>{document.getElementById('join-err').textContent=msg;});
-socket.on('connect',()=>{const el=document.getElementById('conn-status');if(el){el.textContent='🟢 '+socket.id?.slice(0,6);el.style.color='var(--green)';}});
+socket.on('connect',()=>{
+  const el=document.getElementById('conn-status');
+  if(el){el.textContent='🟢 '+socket.id?.slice(0,6);el.style.color='var(--green)';}
+  // 重連後自動重新加入房間
+  if(S.roomCode&&S.myName){
+    socket.emit('joinRoom',{name:S.myName,roomCode:S.roomCode,avatar:getMyAvatar()});
+  }
+});
 socket.on('disconnect',()=>{const el=document.getElementById('conn-status');if(el){el.textContent='🔴 斷線';el.style.color='var(--red)';}});
 socket.on('connect_error',(e)=>{const el=document.getElementById('conn-status');if(el){el.textContent='⚠️ '+e.message.slice(0,20);el.style.color='var(--red)';}});
 socket.on('players',renderPlayers);
