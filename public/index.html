@@ -696,7 +696,8 @@ socket.on('phase',d=>{
     document.getElementById('drawing-name').textContent=d.drawerName||'-';
     const diffStr=d.d===3?' ⭐⭐⭐':d.d===2?' ⭐⭐':'';
     document.getElementById('hint-cat').textContent=(d.catEmoji||'')+(d.cat?' '+d.cat+' ・ ':' ')+d.len+' 個字'+diffStr;
-    document.getElementById('hint-word').textContent=d.mask||'_ '.repeat(d.len).trim();
+    // 畫手不顯示空格（題目已由 yourWord 事件設定），只有猜的人才顯示遮罩
+    if(S.id!==d.drawerId) document.getElementById('hint-word').textContent=d.mask||'_ '.repeat(d.len).trim();
     document.getElementById('last-turn-banner').style.display=d.isLastTurn?'':'none';
     if(d.isLastTurn) addChat({type:'system',text:'⭐ 最後一題！本回合分數全部 ×2'});
     clearCanvasLocal(); setDrawMode(S.id===d.drawerId);
