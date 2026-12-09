@@ -273,7 +273,7 @@ function calcIsLastTurn(r) {
 function bcastPlayers(r) {
   const drawerId=r.order[r.drawerIdx]||null;
   const list=[...r.players.entries()].filter(([,p])=>p.connected).map(([id,p])=>({
-    id, name:p.name, score:p.score, streak:p.streak||0,
+    id, name:p.name, score:p.score, streak:p.streak||0, avatar:p.avatar||p.name,
     isDrawing:id===drawerId, isHost:id===r.hostId,
   }));
   io.to(r.code).emit('players',list);
@@ -392,12 +392,13 @@ io.on('connection', socket=>{
   function emit(ev,data){ socket.emit(ev,data); }
   function bcast(ev,data){ socket.to(R.code).emit(ev,data); }
 
-  socket.on('createRoom',({name})=>{
+  socket.on('createRoom',({name,avatar})=>{
     if(!name?.trim()) return;
     R=newRoom();
     R.hostId=socket.id;
     const n=name.trim().slice(0,12);
-    R.players.set(socket.id,{name:n,score:0,streak:0,connected:true,dcAt:null});
+    const av=String(avatar||n).slice(0,20);
+    R.players.set(socket.id,{name:n,score:0,streak:0,avatar:av,connected:true,dcAt:null});
     R.order=[socket.id];
     socket.join(R.code);
     emit('joined',{id:socket.id,roomCode:R.code,isHost:true,
@@ -407,7 +408,7 @@ io.on('connection', socket=>{
     bcastPlayers(R);
   });
 
-  socket.on('joinRoom',({name,roomCode,contribute})=>{
+  socket.on('joinRoom',({name,roomCode,contribute,avatar})=>{
     const code=(roomCode||'').trim().toUpperCase();
     if(!name?.trim()) return;
     const room=rooms.get(code);
@@ -444,7 +445,8 @@ io.on('connection', socket=>{
     const n=name.trim().slice(0,12);
     R=room;
     socket.join(code);
-    room.players.set(socket.id,{name:n,score:0,streak:0,connected:true,dcAt:null});
+    const av=String(avatar||n).slice(0,20);
+    room.players.set(socket.id,{name:n,score:0,streak:0,avatar:av,connected:true,dcAt:null});
     if(!room.hostId) room.hostId=socket.id;
     if(room.phase==='lobby') room.order=([...room.players.keys()].filter(id=>room.players.get(id)?.connected));
     // accept contributed words

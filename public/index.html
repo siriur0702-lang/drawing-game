@@ -284,6 +284,12 @@ input:focus,select:focus,textarea:focus{border-color:var(--accent2)}
 @keyframes pulse{0%,100%{opacity:1}50%{opacity:.55}}
 .streak-fire{color:#ff6600;font-size:10px;font-weight:900;margin-left:2px}
 .diff-badge{font-size:10px;color:var(--accent2);font-weight:700;padding:1px 5px;border-radius:3px;background:rgba(61,107,181,.1)}
+/* 頭像選擇器 */
+.avatar-picker{display:flex;flex-wrap:wrap;gap:7px;justify-content:center;padding:4px 0}
+.av-opt{width:48px;height:48px;border-radius:50%;cursor:pointer;border:3px solid transparent;transition:.12s;position:relative;flex-shrink:0}
+.av-opt:hover{transform:scale(1.1)}
+.av-opt.selected{border-color:var(--accent2);box-shadow:0 0 0 2px var(--accent2)}
+.av-opt.selected::after{content:'✓';position:absolute;bottom:-2px;right:-2px;background:var(--accent2);color:#fff;border-radius:50%;width:16px;height:16px;font-size:10px;display:flex;align-items:center;justify-content:center;font-weight:900}
 </style>
 </head>
 <body>
@@ -310,7 +316,11 @@ input:focus,select:focus,textarea:focus{border-color:var(--accent2)}
     </div>
     <div>
       <div class="settings-label">你的暱稱</div>
-      <input id="inp-name" maxlength="12" placeholder="最多 12 字" autocomplete="off">
+      <input id="inp-name" maxlength="12" placeholder="最多 12 字" autocomplete="off" oninput="previewMyAvatar()">
+    </div>
+    <div>
+      <div class="settings-label">選擇頭像</div>
+      <div class="avatar-picker" id="avatar-picker"></div>
     </div>
     <button class="btn-ink" onclick="createRoom()">🏠 建立新房間</button>
     <div class="divider">或加入現有房間</div>
@@ -391,6 +401,7 @@ input:focus,select:focus,textarea:focus{border-color:var(--accent2)}
 <div class="lobby-side">
   <button class="btn-start" id="btn-start" onclick="startGame()">▶ 開始遊戲</button>
   <div style="color:var(--ink-mute);font-size:11px;text-align:center">需要至少 2 位玩家</div>
+  <button onclick="leaveRoom()" style="background:var(--panel);border:1.5px solid var(--border);padding:9px;border-radius:4px;width:100%;font-size:13px;color:var(--red)">🚪 離開房間</button>
   <div class="section-title" style="margin-top:8px">語音聊天</div>
   <button id="btn-voice" onclick="toggleVoice()" style="background:var(--panel);border:1.5px solid var(--border);padding:9px;border-radius:4px;width:100%;font-size:14px">🎤 開啟語音</button>
   <div id="voice-status" style="font-size:11px;color:var(--ink-mute);text-align:center">關閉中</div>
@@ -700,17 +711,41 @@ function showScreen(id){document.querySelectorAll('.screen').forEach(s=>s.classL
 function openModal(id){document.getElementById(id).classList.add('open');}
 function hideModal(id){document.getElementById(id).classList.remove('open');}
 
+// ─── 頭像選擇器 ───────────────────────────────────────────────
+const AVATAR_SEEDS=['阿虎','小花','大毛','咪咪','阿寶','小白','旺財','黑黑','胖胖','豆豆','糖糖','冰冰'];
+let selectedAvatar=localStorage.getItem('drawgame_avatar')||AVATAR_SEEDS[0];
+function initAvatarPicker(){
+  const el=document.getElementById('avatar-picker');if(!el) return;
+  el.innerHTML='';
+  for(const seed of AVATAR_SEEDS){
+    const btn=document.createElement('div');btn.className='av-opt'+(seed===selectedAvatar?' selected':'');
+    btn.innerHTML=genAvatar(seed,48);
+    btn.onclick=()=>{selectedAvatar=seed;localStorage.setItem('drawgame_avatar',seed);document.querySelectorAll('.av-opt').forEach(b=>b.classList.remove('selected'));btn.classList.add('selected');};
+    el.appendChild(btn);
+  }
+}
+function previewMyAvatar(){ /* 輸入名字時不影響選擇，保持選好的頭像 */ }
+function getMyAvatar(){ return selectedAvatar; }
+function leaveRoom(){
+  if(confirm('確定要離開房間嗎？')){
+    socket.disconnect(); socket.connect();
+    S.id=null; S.roomCode=null; S.isHost=false; S.phase='lobby';
+    history.replaceState(null,'',location.pathname);
+    showScreen('s-join');
+  }
+}
+
 function createRoom(){
   const name=document.getElementById('inp-name').value.trim();
   if(!name){showErr('請輸入暱稱');return;}
-  S.myName=name; socket.emit('createRoom',{name});
+  S.myName=name; socket.emit('createRoom',{name,avatar:getMyAvatar()});
 }
 function joinRoom(){
   const name=document.getElementById('inp-name').value.trim();
   const code=document.getElementById('inp-room').value.trim().toUpperCase();
   if(!name){showErr('請輸入暱稱');return;}
   if(!code){showErr('請輸入房號');return;}
-  S.myName=name; socket.emit('joinRoom',{name,roomCode:code,contribute:getContribute()});
+  S.myName=name; socket.emit('joinRoom',{name,roomCode:code,contribute:getContribute(),avatar:getMyAvatar()});
 }
 function showErr(msg){const el=document.getElementById('join-err');el.textContent=msg;setTimeout(()=>el.textContent='',3000);}
 
@@ -737,7 +772,7 @@ function renderLobbyPlayers(list){
   document.getElementById('lob-count').textContent=list.length;
   for(const p of list){
     const div=document.createElement('div');div.className='player-item';
-    div.innerHTML=`<div class="player-avatar">${genAvatar(p.name,32)}</div>${p.isHost?'<span class="player-crown">👑</span>':''}<span class="player-name">${p.name}</span>${p.id===S.id?'<span class="player-you">我</span>':''}`;
+    div.innerHTML=`<div class="player-avatar">${genAvatar(p.avatar||p.name,32)}</div>${p.isHost?'<span class="player-crown">👑</span>':''}<span class="player-name">${p.name}</span>${p.id===S.id?'<span class="player-you">我</span>':''}`;
     el.appendChild(div);
   }
 }
@@ -748,7 +783,7 @@ function renderGamePlayers(list){
     const div=document.createElement('div');
     div.className='gp-item'+(p.isDrawing?' drawing':'')+(gameGuessed.has(p.id)?' guessed':'');
     const sf=p.streak>=3?`<span class="streak-fire">🔥×${p.streak}</span>`:p.streak>=2?`<span class="streak-fire">🔥</span>`:'';
-    div.innerHTML=`<div class="gp-avatar-sm">${genAvatar(p.name,30)}</div><div class="gp-name">${p.name}${p.id===S.id?' (我)':''}${sf}</div><div class="gp-score">${p.score}</div>`;
+    div.innerHTML=`<div class="gp-avatar-sm">${genAvatar(p.avatar||p.name,30)}</div><div class="gp-name">${p.name}${p.id===S.id?' (我)':''}${sf}</div><div class="gp-score">${p.score}</div>`;
     el.appendChild(div);
   }
 }
@@ -917,12 +952,12 @@ function renderGameEnd(scores){
   [[1,'p2','🥈'],[0,'p1','🥇'],[2,'p3','🥉']].forEach(([idx,cls,medal])=>{
     const p=scores[idx];if(!p) return;
     const div=document.createElement('div');div.className='podium-item '+cls;
-    div.innerHTML=`<div class="podium-medal">${medal}</div><div>${genAvatar(p.name,40)}</div><div class="podium-name">${p.name}</div><div class="podium-score">${p.score} 分</div><div class="podium-bar"></div>`;
+    div.innerHTML=`<div class="podium-medal">${medal}</div><div>${genAvatar(p.avatar||p.name,40)}</div><div class="podium-name">${p.name}</div><div class="podium-score">${p.score} 分</div><div class="podium-bar"></div>`;
     pod.appendChild(div);
   });
   const gl=document.getElementById('ge-scores');gl.innerHTML='';
   scores.forEach((p,i)=>{const div=document.createElement('div');div.className='score-row';
-    div.innerHTML=`<div class="score-rank">${['🥇','🥈','🥉'][i]||(i+1+'.')}</div><div>${genAvatar(p.name,22)}</div><div class="score-name">${p.name}${p.id===S.id?' (我)':''}</div><div class="score-pts">${p.score} 分</div>`;gl.appendChild(div);});
+    div.innerHTML=`<div class="score-rank">${['🥇','🥈','🥉'][i]||(i+1+'.')}</div><div>${genAvatar(p.avatar||p.name,22)}</div><div class="score-name">${p.name}${p.id===S.id?' (我)':''}</div><div class="score-pts">${p.score} 分</div>`;gl.appendChild(div);});
   launchConfetti();
 }
 function closeGameEnd(){
@@ -1200,6 +1235,9 @@ function renderVoicePeers(){
 document.getElementById('inp-name').addEventListener('keydown',e=>{if(e.key!=='Enter') return;document.getElementById('inp-room').value.trim()?joinRoom():createRoom();});
 document.getElementById('inp-room').addEventListener('keydown',e=>{if(e.key==='Enter')joinRoom();});
 // 初始化 rough join border（等 DOM 穩定）
+initAvatarPicker();
+// 預填房號（URL 參數）
+(()=>{const p=new URLSearchParams(location.search).get('r');if(p)document.getElementById('inp-room').value=p;})();
 window.addEventListener('load',()=>{
   setTimeout(()=>{
     const jc=document.getElementById('rough-join');
