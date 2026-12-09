@@ -592,7 +592,15 @@ socket.on('settings',d=>{
   document.getElementById('set-rounds').value=d.maxRounds;
   document.getElementById('set-time').value=d.drawTime;
 });
-function dbg(msg){const el=document.getElementById('conn-status');if(el)el.textContent='🟢 '+msg;}
+function dbg(msg){const el=document.getElementById('conn-status');if(el)el.textContent='🟢 '+msg+' me='+S.id?.slice(0,4)+' dr='+S.drawerId?.slice(0,4);}
+// 每 2 秒強制修正 UI 狀態
+setInterval(()=>{
+  if(S.phase==='drawing'){
+    if(!document.getElementById('s-game').classList.contains('active')) showScreen('s-game');
+    hideModal('m-wordsel');
+    setDrawMode(S.id===S.drawerId);
+  }
+},2000);
 socket.on('gameStart',()=>{
   dbg('gameStart');
   showScreen('s-game');
