@@ -181,7 +181,7 @@ input:focus,select:focus,textarea:focus{border-color:var(--accent2)}
 #canvas{border-radius:3px;border:2px solid var(--border);cursor:crosshair;touch-action:none;display:block;max-width:100%;max-height:100%;background:#fff;box-shadow:3px 4px 0 var(--shadow)}
 #canvas.erasing{cursor:cell}
 /* 工具列 */
-.toolbar{background:var(--panel);border-top:2px dashed var(--border);padding:7px 10px;display:flex;align-items:center;gap:7px;flex-wrap:wrap;flex-shrink:0}
+.toolbar{background:var(--panel);border-top:2px dashed var(--border);padding:7px 10px;display:flex;align-items:center;gap:7px;flex-wrap:wrap;flex-shrink:0;overflow-x:auto}
 .tool-btn{width:34px;height:34px;border-radius:4px;background:var(--card);border:1.5px solid var(--border);font-size:15px;display:flex;align-items:center;justify-content:center}
 .tool-btn.active{background:var(--accent);border-color:var(--accent2)}
 .tool-btn:hover{border-color:var(--accent2)}
@@ -452,6 +452,11 @@ input:focus,select:focus,textarea:focus{border-color:var(--accent2)}
           <div class="size-btn" onclick="setSize(10,this)"><div class="size-dot" style="width:11px;height:11px"></div></div>
           <div class="size-btn" onclick="setSize(22,this)"><div class="size-dot" style="width:21px;height:21px"></div></div>
         </div>
+        <div class="toolbar-sep"></div>
+        <button class="tool-btn active" id="btn-brush" onclick="setTool('brush',this)" title="筆刷">✏️</button>
+        <button class="tool-btn" id="btn-line" onclick="setTool('line',this)" title="直線">╱</button>
+        <button class="tool-btn" id="btn-rect" onclick="setTool('rect',this)" title="方形">▭</button>
+        <button class="tool-btn" id="btn-circle" onclick="setTool('circle',this)" title="圓形">◯</button>
         <div class="toolbar-sep"></div>
         <button class="tool-btn" id="btn-eraser" onclick="toggleEraser()" title="橡皮擦">🧹</button>
         <button class="tool-btn" onclick="undoDraw()" title="復原">↩</button>
@@ -1006,6 +1011,8 @@ ctx.lineJoin='round';ctx.lineCap='round';
 let drawing=false,curColor='#000000',curSize=4,erasing=false,lastX=0,lastY=0;
 let drawBuffer=[],undoStack=[];
 let snapCounter=0;
+let curTool='brush'; // 'brush'|'line'|'rect'|'circle'
+let shapeStartX=0,shapeStartY=0,shapeStartImg=null;
 
 const COLORS=['#000000','#808080','#ffffff','#e63946','#ff8c00','#f5c842','#2d8a52','#3d6bb5','#9b59b6','#ff69b4','#8b4513','#00bcd4'];
 
@@ -1021,7 +1028,8 @@ initColors();
 
 function setColor(c,btn){curColor=c;erasing=false;document.querySelectorAll('.color-btn').forEach(b=>b.classList.remove('active'));document.getElementById('btn-eraser').classList.remove('active');canvas.classList.remove('erasing');if(btn)btn.classList.add('active');}
 function setSize(s,btn){curSize=s;document.querySelectorAll('.size-btn').forEach(b=>b.classList.remove('active'));if(btn)btn.classList.add('active');}
-function toggleEraser(){erasing=!erasing;document.getElementById('btn-eraser').classList.toggle('active',erasing);canvas.classList.toggle('erasing',erasing);}
+function toggleEraser(){erasing=!erasing;if(erasing){curTool='brush';['btn-brush','btn-line','btn-rect','btn-circle'].forEach(id=>{const b=document.getElementById(id);if(b)b.classList.remove('active');});}document.getElementById('btn-eraser').classList.toggle('active',erasing);canvas.classList.toggle('erasing',erasing);}
+function setTool(t,btn){curTool=t;erasing=false;canvas.classList.remove('erasing');['btn-brush','btn-line','btn-rect','btn-circle','btn-eraser'].forEach(id=>{const b=document.getElementById(id);if(b)b.classList.remove('active');});if(btn)btn.classList.add('active');}
 
 function getPos(e){
   const rect=canvas.getBoundingClientRect();
@@ -1033,16 +1041,40 @@ function getPos(e){
 function startDraw(e){if(S.id!==S.drawerId) return;e.preventDefault();drawing=true;
   undoStack.push(ctx.getImageData(0,0,canvas.width,canvas.height));if(undoStack.length>20)undoStack.shift();
   const{x,y}=getPos(e);lastX=x;lastY=y;
-  drawBuffer.push({t:'s',x:x/canvas.width,y:y/canvas.height,c:erasing?'#fff':curColor,z:curSize});
+  if(curTool==='brush'){
+    drawBuffer.push({t:'s',x:x/canvas.width,y:y/canvas.height,c:erasing?'#fff':curColor,z:curSize});
+  } else {
+    shapeStartX=x;shapeStartY=y;
+    shapeStartImg=ctx.getImageData(0,0,canvas.width,canvas.height);
+  }
 }
 function moveDraw(e){if(!drawing||S.id!==S.drawerId) return;e.preventDefault();
   const{x,y}=getPos(e);
-  ctx.strokeStyle=erasing?'#fff':curColor;ctx.lineWidth=curSize;
-  ctx.beginPath();ctx.moveTo(lastX,lastY);ctx.lineTo(x,y);ctx.stroke();
-  lastX=x;lastY=y;
-  drawBuffer.push({t:'m',x:x/canvas.width,y:y/canvas.height});
+  if(curTool==='brush'){
+    ctx.strokeStyle=erasing?'#fff':curColor;ctx.lineWidth=curSize;
+    ctx.beginPath();ctx.moveTo(lastX,lastY);ctx.lineTo(x,y);ctx.stroke();
+    lastX=x;lastY=y;
+    drawBuffer.push({t:'m',x:x/canvas.width,y:y/canvas.height});
+  } else if(shapeStartImg){
+    shapeEndX=x;shapeEndY=y;
+    ctx.putImageData(shapeStartImg,0,0);
+    ctx.strokeStyle=curColor;ctx.lineWidth=curSize;ctx.lineJoin='miter';
+    ctx.beginPath();
+    if(curTool==='rect') ctx.strokeRect(shapeStartX,shapeStartY,x-shapeStartX,y-shapeStartY);
+    else if(curTool==='circle'){const rx=Math.abs(x-shapeStartX)/2,ry=Math.abs(y-shapeStartY)/2;ctx.ellipse(shapeStartX+(x-shapeStartX)/2,shapeStartY+(y-shapeStartY)/2,Math.max(1,rx),Math.max(1,ry),0,0,Math.PI*2);ctx.stroke();}
+    else if(curTool==='line'){ctx.moveTo(shapeStartX,shapeStartY);ctx.lineTo(x,y);ctx.stroke();}
+    ctx.lineJoin='round';
+  }
 }
-function endDraw(){if(!drawing) return;drawing=false;drawBuffer.push({t:'e'});flushBuf();}
+let shapeEndX=0,shapeEndY=0;
+function endDraw(){if(!drawing) return;drawing=false;
+  if(curTool==='brush'){drawBuffer.push({t:'e'});flushBuf();}
+  else{
+    const W=canvas.width,H=canvas.height;
+    drawBuffer.push({t:curTool,x1:shapeStartX/W,y1:shapeStartY/H,x2:shapeEndX/W,y2:shapeEndY/H,c:curColor,z:curSize});
+    shapeStartImg=null;flushBuf();sendSnap();
+  }
+}
 
 setInterval(()=>{if(drawBuffer.length) flushBuf();},40);
 function flushBuf(){
@@ -1053,9 +1085,13 @@ function flushBuf(){
 function sendSnap(){if(S.id!==S.drawerId||S.phase!=='drawing') return;socket.emit('canvasSnap',canvas.toDataURL('image/webp',.7));}
 
 function replayBatch(batch){
+  const W=canvas.width,H=canvas.height;
   for(const pt of batch){
-    if(pt.t==='s'){ctx.strokeStyle=pt.c;ctx.lineWidth=pt.z;ctx.beginPath();ctx.moveTo(pt.x*canvas.width,pt.y*canvas.height);lastX=pt.x*canvas.width;lastY=pt.y*canvas.height;}
-    else if(pt.t==='m'){const x=pt.x*canvas.width,y=pt.y*canvas.height;ctx.lineTo(x,y);ctx.stroke();ctx.beginPath();ctx.moveTo(x,y);lastX=x;lastY=y;}
+    if(pt.t==='s'){ctx.strokeStyle=pt.c;ctx.lineWidth=pt.z;ctx.lineJoin='round';ctx.beginPath();ctx.moveTo(pt.x*W,pt.y*H);lastX=pt.x*W;lastY=pt.y*H;}
+    else if(pt.t==='m'){const x=pt.x*W,y=pt.y*H;ctx.lineTo(x,y);ctx.stroke();ctx.beginPath();ctx.moveTo(x,y);lastX=x;lastY=y;}
+    else if(pt.t==='rect'){ctx.strokeStyle=pt.c;ctx.lineWidth=pt.z;ctx.lineJoin='miter';ctx.strokeRect(pt.x1*W,pt.y1*H,(pt.x2-pt.x1)*W,(pt.y2-pt.y1)*H);ctx.lineJoin='round';}
+    else if(pt.t==='circle'){const rx=Math.abs(pt.x2-pt.x1)*W/2,ry=Math.abs(pt.y2-pt.y1)*H/2;ctx.strokeStyle=pt.c;ctx.lineWidth=pt.z;ctx.beginPath();ctx.ellipse((pt.x1+pt.x2)*W/2,(pt.y1+pt.y2)*H/2,Math.max(1,rx),Math.max(1,ry),0,0,Math.PI*2);ctx.stroke();}
+    else if(pt.t==='line'){ctx.strokeStyle=pt.c;ctx.lineWidth=pt.z;ctx.beginPath();ctx.moveTo(pt.x1*W,pt.y1*H);ctx.lineTo(pt.x2*W,pt.y2*H);ctx.stroke();}
   }
 }
 function undoDraw(){if(!undoStack.length) return;ctx.putImageData(undoStack.pop(),0,0);sendSnap();}
