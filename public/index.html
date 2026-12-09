@@ -749,12 +749,13 @@ function buildCatGrid(cats){
   const el=document.getElementById('cat-grid');el.innerHTML='';
   for(const c of cats){
     const words=c.words||[];
+    const count=words.length||c.count||0;
     const item=document.createElement('div');item.className='cat-item selected';item.dataset.cat=c.name;
     item.innerHTML=`
       <label><input type="checkbox" checked> ${c.emoji||''} ${c.name}</label>
-      <span class="cat-count">${words.length}</span>
+      <span class="cat-count">${count}</span>
       <button class="cat-eye" title="預覽詞彙">👁</button>
-      <div class="cat-words-preview">${words.join('、')}</div>`;
+      <div class="cat-words-preview">${words.length?words.join('、'):'（需重啟伺服器才能預覽）'}</div>`;
     item.querySelector('input').onchange=()=>{item.classList.toggle('selected',item.querySelector('input').checked);syncCats();};
     item.querySelector('.cat-eye').onclick=()=>item.classList.toggle('show-preview');
     el.appendChild(item);
@@ -1026,13 +1027,12 @@ function setDrawMode(isDrawer){
 // ═══════════════════════════════════════════════════════════════
 //  rough.js 裝飾
 // ═══════════════════════════════════════════════════════════════
-function drawRoughBorder(canvasId, fillColor){
+function drawRoughBorder(canvasId){
   const c=document.getElementById(canvasId);if(!c) return;
   const parent=c.parentElement;const w=parent.offsetWidth+16,h=parent.offsetHeight+16;
   c.width=w;c.height=h;
   const rc=rough.canvas(c);
-  const opts={roughness:2.5,strokeWidth:2,stroke:'var(--accent2)',fill:'none'};
-  rc.rectangle(4,4,w-8,h-8,opts);
+  rc.rectangle(4,4,w-8,h-8,{roughness:2.5,strokeWidth:2,stroke:'var(--accent2)'});
 }
 function drawRoughModal(id){
   setTimeout(()=>drawRoughBorder(id),50);
