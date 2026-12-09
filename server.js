@@ -444,7 +444,11 @@ io.on('connection', socket=>{
           builtinCats:Object.entries(BUILTIN).map(([n,v])=>({name:n,emoji:v.emoji,words:v.words.map(w=>w.w)})),
           reconnected:true,score:p.score,
         });
-        if(room.phase==='drawing'){
+        if(room.phase==='wordSelect'){
+          const drawerId=room.order[room.drawerIdx];
+          emit('phase',{phase:'wordSelect',drawerId,drawerName:room.players.get(drawerId)?.name});
+          emit('timer',room.timeLeft);
+        } else if(room.phase==='drawing'){
           if(room.snap) emit('canvasSnap',room.snap);
           else if(room.history.length) emit('canvasHistory',room.history);
           const drawerId=room.order[room.drawerIdx];
@@ -480,7 +484,10 @@ io.on('connection', socket=>{
       phase:room.phase,settings:{maxRounds:room.maxRounds,drawTime:room.drawTime},
       builtinCats:Object.entries(BUILTIN).map(([n,v])=>({name:n,emoji:v.emoji,words:v.words.map(w=>w.w)})),
     });
-    if(room.phase==='drawing'){
+    if(room.phase==='wordSelect'){
+      const drawerId=room.order[room.drawerIdx];
+      emit('phase',{phase:'wordSelect',drawerId,drawerName:room.players.get(drawerId)?.name});
+    } else if(room.phase==='drawing'){
       if(room.snap) emit('canvasSnap',room.snap);
       else if(room.history.length) emit('canvasHistory',room.history);
       const drawerId=room.order[room.drawerIdx];

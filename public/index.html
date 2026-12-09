@@ -516,7 +516,7 @@ input:focus,select:focus,textarea:focus{border-color:var(--accent2)}
 // ═══════════════════════════════════════════════════════════════
 //  狀態
 // ═══════════════════════════════════════════════════════════════
-const socket = io();
+const socket = io({transports:['websocket','polling'],upgrade:true});
 const S = {
   id:null, roomCode:null, isHost:false, phase:'lobby',
   drawTime:80, maxRounds:3, drawerId:null, myName:null, guessed:false,
@@ -559,7 +559,11 @@ socket.on('joined',d=>{
     const shareLabel=document.getElementById('chk-share')?.closest('label');
     if(shareLabel) shareLabel.style.display='none';
   }
-  showScreen('s-lobby');
+  if(d.reconnected && (d.phase==='drawing'||d.phase==='wordSelect')) {
+    showScreen('s-game');
+  } else {
+    showScreen('s-lobby');
+  }
   if(d.reconnected) addChat({type:'system',text:'已重新連線，分數保留 ✅'});
 });
 socket.on('err',msg=>{document.getElementById('join-err').textContent=msg;});
@@ -678,6 +682,7 @@ socket.on('roundEnd',d=>{
     div.innerHTML=`<div class="score-rank">${['🥇','🥈','🥉'][i]||(i+1+'.')}</div><div class="score-name">${p.name}${sf}</div><div class="score-pts">${p.score}</div>`;
     rl.appendChild(div);
   });
+  hideModal('m-wordsel');
   openModal('m-roundend'); drawRoughModal('rough-re');
   setDrawMode(false);
   document.getElementById('guess-area').classList.remove('visible');
@@ -687,7 +692,7 @@ socket.on('roundEnd',d=>{
 });
 socket.on('newRound',d=>addChat({type:'system',text:`🔄 第 ${d.round} 回合（共 ${d.maxRounds} 回合）`}));
 socket.on('gameEnd',d=>{
-  hideModal('m-roundend');
+  hideModal('m-roundend'); hideModal('m-wordsel');
   renderGameEnd(d.scores);
   openModal('m-gameend'); drawRoughModal('rough-ge');
   playSound('roundEnd');
