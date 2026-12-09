@@ -568,7 +568,7 @@ socket.on('joined',d=>{
     const shareLabel=document.getElementById('chk-share')?.closest('label');
     if(shareLabel) shareLabel.style.display='none';
   }
-  if(d.reconnected && (d.phase==='drawing'||d.phase==='wordSelect')) {
+  if(d.phase==='drawing'||d.phase==='wordSelect'||d.phase==='roundEnd') {
     showScreen('s-game');
   } else {
     showScreen('s-lobby');
@@ -604,6 +604,7 @@ socket.on('phase',d=>{
   S.phase=d.phase; if(d.drawerId) S.drawerId=d.drawerId;
   if(d.phase==='lobby'){showScreen('s-lobby');return;}
   if(d.phase==='wordSelect'){
+    showScreen('s-game');
     document.getElementById('drawing-name').textContent=d.drawerName||'-';
     document.getElementById('hint-word').textContent='選題中…';
     document.getElementById('hint-cat').textContent='';
@@ -621,6 +622,7 @@ socket.on('phase',d=>{
     openModal('m-wordsel'); drawRoughModal('rough-ws');
   }
   if(d.phase==='drawing'){
+    showScreen('s-game');
     hideModal('m-wordsel'); S.guessed=false; gameGuessed.clear();
     S.isLastTurn=d.isLastTurn||false; S.curDiff=d.d||1;
     document.getElementById('drawing-name').textContent=d.drawerName||'-';
