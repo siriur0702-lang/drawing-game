@@ -563,8 +563,6 @@ input:focus,select:focus,textarea:focus{border-color:var(--accent2)}
 
 <!-- 語音麥克風指示 -->
 <div class="mic-ind" id="mic-ind" onclick="toggleMute()">🎤</div>
-<!-- 連線狀態 -->
-<div id="conn-status" style="position:fixed;bottom:4px;left:8px;font-size:10px;color:var(--ink-mute);z-index:999;pointer-events:none;font-family:monospace">⏳ 連線中</div>
 
 <script src="/socket.io/socket.io.js"></script>
 <script>
@@ -624,23 +622,21 @@ socket.on('joined',d=>{
 });
 socket.on('err',msg=>{document.getElementById('join-err').textContent=msg;});
 socket.on('connect',()=>{
-  const el=document.getElementById('conn-status');
-  if(el){el.textContent='🟢 '+socket.id?.slice(0,6);el.style.color='var(--green)';}
   // 重連後自動重新加入房間，並在 1 秒後請求同步遊戲狀態
   if(S.roomCode&&S.myName){
     socket.emit('joinRoom',{name:S.myName,roomCode:S.roomCode,avatar:getMyAvatar()});
     setTimeout(()=>{ if(S.phase==='drawing'||S.phase==='wordSelect') socket.emit('syncState'); },1000);
   }
 });
-socket.on('disconnect',()=>{const el=document.getElementById('conn-status');if(el){el.textContent='🔴 斷線';el.style.color='var(--red)';}});
-socket.on('connect_error',(e)=>{const el=document.getElementById('conn-status');if(el){el.textContent='⚠️ '+e.message.slice(0,20);el.style.color='var(--red)';}});
+socket.on('disconnect',()=>{});
+socket.on('connect_error',()=>{});
 socket.on('players',renderPlayers);
 socket.on('settings',d=>{
   S.drawTime=d.drawTime; S.maxRounds=d.maxRounds;
   document.getElementById('set-rounds').value=d.maxRounds;
   document.getElementById('set-time').value=d.drawTime;
 });
-function dbg(msg){const el=document.getElementById('conn-status');if(el)el.textContent='🟢 '+msg+' me='+S.id?.slice(0,4)+' dr='+S.drawerId?.slice(0,4);}
+function dbg(msg){}
 // 每 3 秒強制修正 UI 狀態
 let _syncThrottle=0;
 setInterval(()=>{
