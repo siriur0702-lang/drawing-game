@@ -393,7 +393,7 @@ input:focus,select:focus,textarea:focus{border-color:var(--accent2)}
       </div>
     </details>
     <label style="display:flex;align-items:center;gap:7px;cursor:pointer;font-size:13px;margin-top:8px">
-      <input type="checkbox" id="chk-share" checked style="width:14px;height:14px;accent-color:var(--accent2)">
+      <input type="checkbox" id="chk-share" style="width:14px;height:14px;accent-color:var(--accent2)">
       進房時分享我的自訂題庫給其他玩家
     </label>
   </div>
@@ -550,12 +550,14 @@ socket.on('joined',d=>{
   if(d.roomCode) history.replaceState(null,'','?r='+d.roomCode);
   for(const c of (d.builtinCats||[])) builtinWords[c.name]=c.words||[];
   buildCatGrid(d.builtinCats); loadSavedCats(); renderCwLibrary();
-  // 非房主：類別選擇唯讀
+  // 非房主：類別選擇唯讀、隱藏分享選項
   const catSection=document.querySelector('#cat-grid').closest('div');
   if(!d.isHost){
     catSection.style.opacity='.55';catSection.style.pointerEvents='none';
     const lbl=catSection.querySelector('.section-title');
     if(lbl) lbl.textContent='選類別（由房主決定）';
+    const shareLabel=document.getElementById('chk-share')?.closest('label');
+    if(shareLabel) shareLabel.style.display='none';
   }
   showScreen('s-lobby');
   if(d.reconnected) addChat({type:'system',text:'已重新連線，分數保留 ✅'});
