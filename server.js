@@ -7,7 +7,7 @@ const crypto = require('crypto');
 
 const app = express();
 const server = http.createServer(app);
-const io = new Server(server, { cors: { origin: '*' }, maxHttpBufferSize: 4e6 });
+const io = new Server(server, { cors: { origin: '*' }, maxHttpBufferSize: 4e6, pingInterval: 10000, pingTimeout: 5000 });
 app.use(express.static(path.join(__dirname, 'public')));
 
 // ═══════════════════════════════════════════════════════════════
@@ -295,7 +295,7 @@ function startWordSelect(r) {
   // skip offline
   while (r.drawerIdx<r.order.length && !r.players.get(r.order[r.drawerIdx])?.connected)
     r.drawerIdx++;
-  if (r.drawerIdx>=r.order.length) { endRound(r); return; }
+  if (r.drawerIdx>=r.order.length) { endGame(r); return; }
   const drawerId=r.order[r.drawerIdx];
   r.opts=pickOpts(r);
   roomSock(r.code).emit('phase',{phase:'wordSelect',drawerId,drawerName:r.players.get(drawerId).name});

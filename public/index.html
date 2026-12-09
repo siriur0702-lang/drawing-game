@@ -267,7 +267,10 @@ input:focus,select:focus,textarea:focus{border-color:var(--accent2)}
   .game-players,.game-chat{display:none}
   .game-body.show-side .game-players{display:flex;position:fixed;inset:0;top:auto;height:55vh;z-index:40;width:100%}
   .game-body.show-chat .game-chat{display:flex;position:fixed;inset:0;top:auto;height:55vh;z-index:40;width:100%}
-  .lobby-side{display:none}
+  #s-lobby{flex-direction:column}
+  .lobby-side{width:100%;border-left:none;border-top:2px dashed var(--border);display:flex;flex-direction:row;flex-wrap:wrap;gap:10px;padding:12px}
+  .lobby-side .btn-start{flex:1;min-width:140px}
+  .lobby-side>div{flex:1;min-width:140px}
   .hint-word{font-size:16px}
   .timer-wrap{width:40px;height:40px}
   .timer-num{font-size:11px}
@@ -536,6 +539,13 @@ socket.on('joined',d=>{
   if(d.roomCode) history.replaceState(null,'','?r='+d.roomCode);
   for(const c of (d.builtinCats||[])) builtinWords[c.name]=c.words||[];
   buildCatGrid(d.builtinCats); loadSavedCats(); renderCwLibrary();
+  // 非房主：類別選擇唯讀
+  const catSection=document.querySelector('#cat-grid').closest('div');
+  if(!d.isHost){
+    catSection.style.opacity='.55';catSection.style.pointerEvents='none';
+    const lbl=catSection.querySelector('.section-title');
+    if(lbl) lbl.textContent='選類別（由房主決定）';
+  }
   showScreen('s-lobby');
   if(d.reconnected) addChat({type:'system',text:'已重新連線，分數保留 ✅'});
 });
