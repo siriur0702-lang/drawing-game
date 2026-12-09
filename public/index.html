@@ -740,6 +740,7 @@ function leaveRoom(){
 function createRoom(){
   const name=document.getElementById('inp-name').value.trim();
   if(!name){showErr('請輸入暱稱');return;}
+  localStorage.setItem('drawgame_name',name);
   S.myName=name; socket.emit('createRoom',{name,avatar:getMyAvatar()});
 }
 function joinRoom(){
@@ -747,6 +748,7 @@ function joinRoom(){
   const code=document.getElementById('inp-room').value.trim().toUpperCase();
   if(!name){showErr('請輸入暱稱');return;}
   if(!code){showErr('請輸入房號');return;}
+  localStorage.setItem('drawgame_name',name);
   S.myName=name; socket.emit('joinRoom',{name,roomCode:code,contribute:getContribute(),avatar:getMyAvatar()});
 }
 function showErr(msg){const el=document.getElementById('join-err');el.textContent=msg;setTimeout(()=>el.textContent='',3000);}
@@ -1238,8 +1240,13 @@ document.getElementById('inp-name').addEventListener('keydown',e=>{if(e.key!=='E
 document.getElementById('inp-room').addEventListener('keydown',e=>{if(e.key==='Enter')joinRoom();});
 // 初始化 rough join border（等 DOM 穩定）
 initAvatarPicker();
-// 預填房號（URL 參數）
-(()=>{const p=new URLSearchParams(location.search).get('r');if(p)document.getElementById('inp-room').value=p;})();
+// 預填名字與房號
+(()=>{
+  const n=localStorage.getItem('drawgame_name');
+  if(n) document.getElementById('inp-name').value=n;
+  const p=new URLSearchParams(location.search).get('r');
+  if(p) document.getElementById('inp-room').value=p;
+})();
 window.addEventListener('load',()=>{
   setTimeout(()=>{
     const jc=document.getElementById('rough-join');
