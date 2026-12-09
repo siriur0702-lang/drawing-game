@@ -1,0 +1,602 @@
+'use strict';
+const express = require('express');
+const http = require('http');
+const { Server } = require('socket.io');
+const path = require('path');
+const crypto = require('crypto');
+
+const app = express();
+const server = http.createServer(app);
+const io = new Server(server, { cors: { origin: '*' }, maxHttpBufferSize: 4e6 });
+app.use(express.static(path.join(__dirname, 'public')));
+
+// ═══════════════════════════════════════════════════════════════
+//  詞庫  { emoji, words: [{w, d, syn}] }  d=1易 2中 3難
+// ═══════════════════════════════════════════════════════════════
+const BUILTIN = {
+  '動物': { emoji:'🐾', words:[
+    {w:'狗',d:1,syn:['小狗','犬']},{w:'貓',d:1,syn:['小貓']},{w:'魚',d:1},{w:'鳥',d:1},
+    {w:'兔子',d:1,syn:['兔']},{w:'熊貓',d:1,syn:['貓熊']},{w:'大象',d:1},{w:'老虎',d:1},
+    {w:'獅子',d:1},{w:'猴子',d:1},{w:'蛇',d:1},{w:'青蛙',d:1},{w:'蝴蝶',d:2},
+    {w:'螃蟹',d:2},{w:'海豚',d:2},{w:'鯨魚',d:2,syn:['鯨']},{w:'企鵝',d:2},
+    {w:'無尾熊',d:2},{w:'長頸鹿',d:2},{w:'斑馬',d:2},{w:'烏龜',d:2},{w:'蜘蛛',d:2},
+    {w:'蜜蜂',d:2},{w:'螞蟻',d:2},{w:'蜥蜴',d:2},{w:'鱷魚',d:2},{w:'鸚鵡',d:2},
+    {w:'貓頭鷹',d:3},{w:'松鼠',d:2},{w:'狐狸',d:2},{w:'狼',d:2},{w:'熊',d:1},
+    {w:'鹿',d:2},{w:'犀牛',d:3},{w:'河馬',d:2},{w:'羊',d:1},{w:'牛',d:1},
+    {w:'豬',d:1},{w:'雞',d:1},{w:'鴨',d:1},{w:'孔雀',d:2},{w:'老鷹',d:2},
+    {w:'海豹',d:2},{w:'海馬',d:2},{w:'章魚',d:2},{w:'水母',d:2},{w:'龍蝦',d:2},
+    {w:'飛魚',d:3},{w:'變色龍',d:3},{w:'羊駝',d:3,syn:['草泥馬']},{w:'穿山甲',d:3},
+  ]},
+  '食物': { emoji:'🍔', words:[
+    {w:'披薩',d:1,syn:['比薩']},{w:'漢堡',d:1},{w:'壽司',d:1},{w:'拉麵',d:1},
+    {w:'火鍋',d:1},{w:'炒飯',d:1},{w:'冰淇淋',d:1,syn:['冰激凌']},{w:'蛋糕',d:1},
+    {w:'巧克力',d:1},{w:'草莓',d:1},{w:'西瓜',d:1},{w:'香蕉',d:1},{w:'蘋果',d:1},
+    {w:'葡萄',d:1},{w:'番茄',d:1,syn:['蕃茄','西紅柿']},{w:'紅蘿蔔',d:1,syn:['胡蘿蔔']},
+    {w:'花椰菜',d:2,syn:['花菜']},{w:'珍珠奶茶',d:1,syn:['珍奶','波霸奶茶']},
+    {w:'可樂',d:1},{w:'咖啡',d:1},{w:'麵包',d:1},{w:'牛排',d:1},{w:'炸雞',d:1},
+    {w:'薯條',d:1},{w:'三明治',d:1,syn:['三文治']},{w:'沙拉',d:1},
+    {w:'起司',d:1,syn:['乾酪','起士']},{w:'布丁',d:1},{w:'甜甜圈',d:2},
+    {w:'泡芙',d:2},{w:'馬卡龍',d:2},{w:'鬆餅',d:1},{w:'泡麵',d:1},{w:'雞腿',d:1},
+    {w:'茶葉蛋',d:1},{w:'豆腐',d:1},{w:'豆漿',d:1},{w:'饅頭',d:1},{w:'包子',d:1},
+    {w:'餃子',d:1,syn:['水餃']},{w:'小籠包',d:1},{w:'春捲',d:2,syn:['春卷']},
+    {w:'地瓜',d:1,syn:['番薯']},{w:'玉米',d:1},{w:'香腸',d:1},{w:'培根',d:1},
+    {w:'蝦子',d:1},{w:'排骨',d:1},{w:'豬血糕',d:2},{w:'臭豆腐',d:1},
+  ]},
+  '台灣小吃': { emoji:'🍜', words:[
+    {w:'滷肉飯',d:1},{w:'蚵仔煎',d:1},{w:'牛肉麵',d:1},{w:'臭豆腐',d:1},
+    {w:'鹹酥雞',d:1},{w:'蚵仔麵線',d:1,syn:['麵線']},{w:'花枝羹',d:2},
+    {w:'潤餅',d:2},{w:'割包',d:2},{w:'蘿蔔糕',d:2,syn:['菜頭粿']},{w:'米糕',d:2},
+    {w:'甜不辣',d:2,syn:['關東煮']},{w:'棺材板',d:2},{w:'大腸麵線',d:1},
+    {w:'肉圓',d:1,syn:['肉丸']},{w:'碗粿',d:2},{w:'筒仔米糕',d:2},{w:'赤肉羹',d:2},
+    {w:'蝦仁飯',d:2},{w:'涼麵',d:1},{w:'炒米粉',d:2},{w:'蛋餅',d:1},
+    {w:'麻辣鍋',d:2},{w:'三杯雞',d:2},{w:'薑母鴨',d:2},{w:'羊肉爐',d:2},
+    {w:'豆花',d:1},{w:'愛玉',d:2},{w:'仙草凍',d:2},{w:'粉圓',d:2},
+    {w:'糖葫蘆',d:2},{w:'車輪餅',d:2},{w:'雞蛋糕',d:1},{w:'雞排',d:1},
+    {w:'大雞排',d:1},{w:'珍珠奶茶',d:1,syn:['珍奶']},{w:'鐵蛋',d:2},
+    {w:'蚵嗲',d:3},{w:'芋圓',d:2},{w:'地瓜球',d:2},{w:'炸芋頭',d:2},
+    {w:'蔥油餅',d:1},{w:'胡椒餅',d:2},{w:'鹽水意麵',d:2},{w:'擔仔麵',d:2},
+    {w:'虱目魚粥',d:2},{w:'石鍋拌飯',d:2},{w:'葱抓餅',d:2},{w:'紅豆餅',d:1},
+  ]},
+  '日常用品': { emoji:'🏠', words:[
+    {w:'手機',d:1,syn:['行動電話']},{w:'電腦',d:1},{w:'電視',d:1,syn:['電視機']},
+    {w:'冰箱',d:1},{w:'洗衣機',d:1},{w:'吹風機',d:1},{w:'雨傘',d:1},
+    {w:'眼鏡',d:1},{w:'帽子',d:1},{w:'書包',d:1},{w:'剪刀',d:1},{w:'鑰匙',d:1},
+    {w:'錢包',d:1},{w:'鬧鐘',d:1},{w:'枕頭',d:1},{w:'牙刷',d:1},{w:'梳子',d:1},
+    {w:'鏡子',d:1},{w:'燈泡',d:1},{w:'電池',d:1},{w:'鉛筆',d:1},
+    {w:'橡皮擦',d:1,syn:['橡皮']},{w:'膠帶',d:1},{w:'相機',d:1},{w:'耳機',d:1},
+    {w:'充電器',d:1},{w:'保溫杯',d:1},{w:'毛巾',d:1},{w:'肥皂',d:1},
+    {w:'拖把',d:1},{w:'掃把',d:1,syn:['掃帚']},{w:'垃圾桶',d:1},{w:'鍋子',d:1},
+    {w:'碗',d:1},{w:'筷子',d:1},{w:'湯匙',d:1},{w:'叉子',d:1},{w:'微波爐',d:2},
+    {w:'烤箱',d:1},{w:'電鍋',d:1},{w:'熱水壺',d:1},{w:'榨汁機',d:2},
+    {w:'體溫計',d:2},{w:'望遠鏡',d:2},{w:'雨衣',d:1},{w:'購物袋',d:1},
+    {w:'衛生紙',d:1},{w:'洗碗精',d:1},{w:'夾子',d:1},{w:'訂書機',d:2},
+  ]},
+  '職業': { emoji:'👷', words:[
+    {w:'醫生',d:1,syn:['大夫','醫師']},{w:'護士',d:1,syn:['護理師']},
+    {w:'老師',d:1,syn:['教師']},{w:'廚師',d:1},{w:'消防員',d:1},{w:'警察',d:1},
+    {w:'工程師',d:1},{w:'歌手',d:1},{w:'演員',d:1},{w:'農夫',d:1,syn:['農民']},
+    {w:'漁夫',d:1,syn:['漁民']},{w:'飛行員',d:2,syn:['機師']},
+    {w:'太空人',d:2,syn:['宇航員']},{w:'魔術師',d:2},{w:'法官',d:2},
+    {w:'律師',d:2},{w:'記者',d:2},{w:'攝影師',d:2},{w:'設計師',d:2},
+    {w:'建築師',d:2},{w:'清潔工',d:1},{w:'快遞員',d:1},{w:'理髮師',d:2},
+    {w:'牙醫',d:1},{w:'獸醫',d:2},{w:'水電工',d:1},{w:'畫家',d:1},
+    {w:'作家',d:2},{w:'麵包師',d:1},{w:'調酒師',d:2},{w:'外科醫師',d:2},
+  ]},
+  '運動': { emoji:'⚽', words:[
+    {w:'足球',d:1},{w:'籃球',d:1},{w:'棒球',d:1},{w:'網球',d:1},{w:'游泳',d:1},
+    {w:'滑雪',d:2},{w:'衝浪',d:2},{w:'跆拳道',d:2},{w:'體操',d:2},{w:'跑步',d:1},
+    {w:'跳繩',d:1},{w:'舉重',d:2},{w:'射箭',d:2},{w:'高爾夫',d:2},{w:'保齡球',d:2},
+    {w:'桌球',d:1,syn:['乒乓球']},{w:'羽球',d:1,syn:['羽毛球']},{w:'排球',d:1},
+    {w:'橄欖球',d:2},{w:'拳擊',d:2},{w:'柔道',d:2},{w:'溜冰',d:2,syn:['滑冰']},
+    {w:'滑板',d:2},{w:'攀岩',d:2},{w:'腳踏車',d:1,syn:['單車','自行車']},
+    {w:'馬術',d:3},{w:'划船',d:2},{w:'跳水',d:2},{w:'撐竿跳',d:3},
+    {w:'鐵人三項',d:3},{w:'射擊',d:2},
+  ]},
+  '交通工具': { emoji:'🚗', words:[
+    {w:'汽車',d:1,syn:['車','小客車']},{w:'機車',d:1,syn:['摩托車']},
+    {w:'腳踏車',d:1,syn:['單車','自行車']},{w:'公車',d:1,syn:['巴士']},
+    {w:'火車',d:1},{w:'捷運',d:1,syn:['地鐵']},{w:'飛機',d:1},
+    {w:'直升機',d:2},{w:'船',d:1},{w:'潛水艇',d:2},
+    {w:'計程車',d:1,syn:['出租車','的士']},{w:'救護車',d:1},{w:'消防車',d:1},
+    {w:'警車',d:1},{w:'卡車',d:1},{w:'推土機',d:2},{w:'三輪車',d:2},
+    {w:'滑板車',d:2},{w:'拖拉機',d:2},{w:'熱氣球',d:2},{w:'賽車',d:2},
+    {w:'坦克',d:2},{w:'太空梭',d:3},{w:'獨木舟',d:3},{w:'帆船',d:2},
+    {w:'渡輪',d:2},{w:'纜車',d:2},{w:'雪橇',d:2},{w:'挖掘機',d:2,syn:['挖土機']},
+    {w:'起重機',d:3},
+  ]},
+  '台南景點': { emoji:'🏛️', words:[
+    {w:'赤崁樓',d:1},{w:'安平古堡',d:1},{w:'奇美博物館',d:1},{w:'花園夜市',d:1},
+    {w:'孔廟',d:1,syn:['台南孔廟']},{w:'大天后宮',d:1},{w:'安平老街',d:1},
+    {w:'億載金城',d:2},{w:'七股鹽山',d:2},{w:'南鯤鯓',d:2},{w:'延平郡王祠',d:2},
+    {w:'鹿耳門',d:2},{w:'台南火車站',d:1},{w:'成大校園',d:2},{w:'台灣歷史博物館',d:2},
+    {w:'林百貨',d:2},{w:'神農街',d:2},{w:'海安路',d:2},{w:'保安宮',d:2},
+    {w:'鹽水武廟',d:3},{w:'麻豆代天府',d:3},{w:'玉井芒果',d:2},
+    {w:'關廟鳳梨',d:2},{w:'善化牛墟',d:3},{w:'佳里金唐殿',d:3},
+  ]},
+  '成語': { emoji:'📜', words:[
+    {w:'一石二鳥',d:2},{w:'馬到成功',d:2},{w:'半途而廢',d:2},{w:'虎頭蛇尾',d:2},
+    {w:'狗急跳牆',d:2},{w:'守株待兔',d:2},{w:'掩耳盜鈴',d:3},{w:'四面楚歌',d:3},
+    {w:'杯弓蛇影',d:3},{w:'亡羊補牢',d:2},{w:'三人成虎',d:3},{w:'破釜沉舟',d:3},
+    {w:'臥薪嘗膽',d:3},{w:'刻舟求劍',d:3},{w:'對牛彈琴',d:2},{w:'狐假虎威',d:2},
+    {w:'龜兔賽跑',d:2},{w:'鷸蚌相爭',d:3},{w:'草木皆兵',d:3},{w:'滴水穿石',d:2},
+    {w:'愚公移山',d:2},{w:'人山人海',d:1},{w:'七嘴八舌',d:2},{w:'牛頭馬面',d:2},
+    {w:'狼吞虎嚥',d:2},{w:'雞飛狗跳',d:2},{w:'以卵擊石',d:3},{w:'甕中捉鱉',d:3},
+    {w:'螳臂當車',d:3},{w:'葉公好龍',d:3},
+  ]},
+  '水電工具': { emoji:'🔧', words:[
+    {w:'板手',d:1,syn:['扳手']},{w:'螺絲起子',d:1,syn:['螺絲刀']},{w:'電鑽',d:1},
+    {w:'水管',d:1},{w:'電線',d:1,syn:['電纜']},{w:'開關',d:1},{w:'插座',d:1},
+    {w:'水龍頭',d:1},{w:'馬桶',d:1},{w:'蓮蓬頭',d:1,syn:['沐浴頭']},{w:'水泥',d:1},
+    {w:'磁磚',d:1},{w:'油漆',d:1},{w:'刷子',d:1},{w:'鉗子',d:1},{w:'捲尺',d:2},
+    {w:'水平尺',d:2},{w:'熱熔膠槍',d:2},{w:'砂紙',d:1},{w:'釘子',d:1},
+    {w:'錘子',d:1,syn:['鐵鎚']},{w:'電表',d:2},{w:'斷路器',d:3},{w:'焊槍',d:2},
+    {w:'電磁閥',d:3},{w:'逆止閥',d:3},{w:'閘閥',d:3},{w:'浮球閥',d:3},
+    {w:'漏電斷路器',d:3},{w:'PVC管',d:2},{w:'矽利康',d:2,syn:['矽膠']},
+  ]},
+};
+
+// ═══════════════════════════════════════════════════════════════
+//  工具
+// ═══════════════════════════════════════════════════════════════
+function genCode() {
+  return crypto.randomBytes(3).toString('hex').toUpperCase();
+}
+
+function normalize(s) {
+  return (s || '').trim()
+    .replace(/\s+/g, '')
+    .replace(/[Ａ-Ｚａ-ｚ０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0))
+    .toLowerCase();
+}
+
+function editDist(a, b) {
+  const m = a.length, n = b.length;
+  const dp = Array.from({length:m+1}, (_,i) => Array.from({length:n+1}, (_,j) => i||j));
+  for (let i=1;i<=m;i++) for (let j=1;j<=n;j++)
+    dp[i][j] = a[i-1]===b[j-1] ? dp[i-1][j-1] : 1+Math.min(dp[i-1][j],dp[i][j-1],dp[i-1][j-1]);
+  return dp[m][n];
+}
+
+function shuffle(arr) {
+  for (let i=arr.length-1;i>0;i--) { const j=Math.floor(Math.random()*(i+1)); [arr[i],arr[j]]=[arr[j],arr[i]]; }
+  return arr;
+}
+
+function wordMask(w) { return [...w].map(()=>'_').join(' '); }
+function wordHint(w)  { return [...w].map((c,i)=>i===0?c:'_').join(' '); }
+
+// ═══════════════════════════════════════════════════════════════
+//  房間
+// ═══════════════════════════════════════════════════════════════
+const rooms = new Map();
+
+function newRoom() {
+  let code; do { code=genCode(); } while (rooms.has(code));
+  const room = {
+    code, phase:'lobby', hostId:null,
+    players: new Map(),   // id → {name,score,streak,connected,dcAt}
+    order: [],
+    drawerIdx:0, round:1, maxRounds:3, drawTime:80,
+    cur:null,         // {word,cat,syn,contribId,d}
+    opts:null,        // [{word,cat,d,syn,contribId}]
+    used: new Set(),
+    guessed: new Set(),
+    timer:null, timeLeft:0,
+    history:[], snap:null,
+    contrib: new Map(), // id → {name, cats:{catName:[{w,syn}]}}
+    selCats:'all',
+    isLastTurn:false,
+    lastAct: Date.now(),
+  };
+  rooms.set(code, room);
+  return room;
+}
+
+setInterval(()=>{
+  const now=Date.now();
+  for (const [code,r] of rooms) {
+    if ([...r.players.values()].every(p=>!p.connected) && now-r.lastAct>7200000) {
+      clearInterval(r.timer); rooms.delete(code);
+    }
+  }
+}, 600000);
+
+// ─── 詞池 ────────────────────────────────────────────────────
+function buildPool(r) {
+  const result=[];
+  const cats = r.selCats==='all'
+    ? [...Object.keys(BUILTIN), ...[...r.contrib.values()].flatMap(c=>Object.keys(c.cats))]
+    : r.selCats;
+  const seen = new Set();
+  for (const cat of cats) {
+    if (BUILTIN[cat]) {
+      for (const e of BUILTIN[cat].words) {
+        const key=cat+'|'+e.w;
+        if (!r.used.has(e.w)&&!seen.has(key)) { seen.add(key); result.push({w:e.w,cat,d:e.d,syn:e.syn||[],contribId:null}); }
+      }
+    }
+    for (const [pid,pc] of r.contrib) {
+      if (pc.cats[cat]) {
+        for (const e of pc.cats[cat]) {
+          const key=cat+'|'+pid+'|'+e.w;
+          if (!r.used.has(e.w)&&!seen.has(key)) { seen.add(key); result.push({w:e.w,cat,d:1,syn:e.syn||[],contribId:pid}); }
+        }
+      }
+    }
+  }
+  return result;
+}
+
+function pickOpts(r) {
+  let pool=buildPool(r);
+  if (pool.length<3) { r.used.clear(); pool=buildPool(r); }
+  const byCat=new Map();
+  for (const item of pool) { if(!byCat.has(item.cat)) byCat.set(item.cat,[]); byCat.get(item.cat).push(item); }
+  const cats=shuffle([...byCat.keys()]);
+  const opts=[];
+  for (const cat of cats) {
+    if (opts.length>=3) break;
+    const ws=byCat.get(cat);
+    opts.push(ws[Math.floor(Math.random()*ws.length)]);
+  }
+  while (opts.length<3 && pool.length>0) {
+    const item=pool[Math.floor(Math.random()*pool.length)];
+    if (!opts.some(o=>o.w===item.w)) opts.push(item);
+  }
+  return opts;
+}
+
+function checkAnswer(guess, cur) {
+  const g=normalize(guess), w=normalize(cur.word);
+  if (g===w) return true;
+  return cur.syn.some(s=>normalize(s)===g);
+}
+
+function isNear(guess, cur, r) {
+  const g=normalize(guess), w=normalize(cur.word);
+  if (g===w) return false;
+  if (editDist(g,w)===1) return true;
+  // same category word
+  const pool=buildPool(r);
+  return pool.some(p=>p.cat===cur.cat && normalize(p.w)===g);
+}
+
+// ─── Phase 2：計算是否最後一題 ────────────────────────────────
+function calcIsLastTurn(r) {
+  if(r.round < r.maxRounds) return false;
+  for(let i=r.drawerIdx+1; i<r.order.length; i++)
+    if(r.players.get(r.order[i])?.connected) return false;
+  return true;
+}
+
+// ─── 廣播 ────────────────────────────────────────────────────
+function bcastPlayers(r) {
+  const drawerId=r.order[r.drawerIdx]||null;
+  const list=[...r.players.entries()].filter(([,p])=>p.connected).map(([id,p])=>({
+    id, name:p.name, score:p.score, streak:p.streak||0,
+    isDrawing:id===drawerId, isHost:id===r.hostId,
+  }));
+  io.to(r.code).emit('players',list);
+}
+
+// ─── 遊戲邏輯 ────────────────────────────────────────────────
+function roomSock(code) { return io.to(code); }
+
+function tick(r, dur, onTick, onEnd) {
+  clearInterval(r.timer);
+  r.timeLeft=dur;
+  onTick(dur);
+  r.timer=setInterval(()=>{ r.timeLeft--; onTick(r.timeLeft); if(r.timeLeft<=0){clearInterval(r.timer);onEnd();} },1000);
+}
+
+function startWordSelect(r) {
+  r.phase='wordSelect'; r.guessed=new Set(); r.history=[]; r.snap=null;
+  r.isLastTurn=calcIsLastTurn(r);
+  // skip offline
+  while (r.drawerIdx<r.order.length && !r.players.get(r.order[r.drawerIdx])?.connected)
+    r.drawerIdx++;
+  if (r.drawerIdx>=r.order.length) { endRound(r); return; }
+  const drawerId=r.order[r.drawerIdx];
+  r.opts=pickOpts(r);
+  roomSock(r.code).emit('phase',{phase:'wordSelect',drawerId,drawerName:r.players.get(drawerId).name});
+  // 只傳給畫手，含實際詞（其他人看不到）
+  io.to(drawerId).emit('wordOpts', r.opts.map(o=>({word:o.w,cat:o.cat,d:o.d,catEmoji:(BUILTIN[o.cat]?.emoji||'📝')})));
+  tick(r,15, t=>io.to(drawerId).emit('timer',t), ()=>beginDraw(r,r.opts[0].w));
+}
+
+function beginDraw(r, word) {
+  clearInterval(r.timer);
+  const item=r.opts?.find(o=>o.w===word)||{w:word,cat:'?',syn:[],contribId:null};
+  r.cur={word:item.w, cat:item.cat, syn:item.syn||[], contribId:item.contribId, d:item.d||1};
+  r.used.add(word);
+  r.phase='drawing';
+  const drawerId=r.order[r.drawerIdx];
+  io.to(drawerId).emit('yourWord',{word,cat:item.cat,catEmoji:(BUILTIN[item.cat]?.emoji||'📝'),d:item.d||1});
+  // 其他人只收類別+長度+掩碼，不收答案
+  roomSock(r.code).emit('phase',{
+    phase:'drawing', drawerId, drawerName:r.players.get(drawerId)?.name,
+    cat:item.cat, catEmoji:(BUILTIN[item.cat]?.emoji||'📝'), len:word.length, mask:wordMask(word),
+    d:item.d||1, isLastTurn:r.isLastTurn,
+  });
+  let hinted=false;
+  tick(r, r.drawTime,
+    t=>{
+      roomSock(r.code).emit('timer',t);
+      if(!hinted && t<=Math.floor(r.drawTime/2)){hinted=true; roomSock(r.code).emit('hint',wordHint(word));}
+    },
+    ()=>endTurn(r,false)
+  );
+}
+
+function checkAllGuessed(r) {
+  const drawerId=r.order[r.drawerIdx];
+  const others=r.order.filter(id=>id!==drawerId&&r.players.get(id)?.connected);
+  return others.length>0 && others.every(id=>r.guessed.has(id));
+}
+
+function endTurn(r, allGuessed) {
+  clearInterval(r.timer);
+  r.phase='roundEnd';
+  const drawerId=r.order[r.drawerIdx];
+
+  // Phase 2：沒人猜中，畫手扣 50 分
+  let drawerPenalty=0;
+  if(r.guessed.size===0) {
+    const dp=r.players.get(drawerId);
+    if(dp) { drawerPenalty=50; dp.score=Math.max(0,dp.score-drawerPenalty); }
+  }
+
+  // Phase 2：未猜中的玩家重置連猜紀錄
+  const others=r.order.filter(id=>id!==drawerId&&r.players.get(id)?.connected);
+  for(const id of others) {
+    if(!r.guessed.has(id)) { const p=r.players.get(id); if(p) p.streak=0; }
+  }
+
+  roomSock(r.code).emit('roundEnd',{
+    word: r.cur?.word, cat: r.cur?.cat, drawerPenalty,
+    scores:[...r.players.entries()].filter(([,p])=>p.connected).map(([id,p])=>({id,name:p.name,score:p.score,streak:p.streak||0})),
+  });
+  setTimeout(()=>advanceTurn(r),5000);
+}
+
+function advanceTurn(r) {
+  r.drawerIdx++;
+  if (r.drawerIdx>=r.order.length) {
+    r.drawerIdx=0; r.round++;
+    if (r.round>r.maxRounds) { endGame(r); return; }
+    roomSock(r.code).emit('newRound',{round:r.round,maxRounds:r.maxRounds});
+  }
+  startWordSelect(r);
+}
+
+function endGame(r) {
+  clearInterval(r.timer); r.phase='gameEnd';
+  const scores=[...r.players.entries()]
+    .filter(([,p])=>p.connected).map(([id,p])=>({id,name:p.name,score:p.score}))
+    .sort((a,b)=>b.score-a.score);
+  roomSock(r.code).emit('gameEnd',{scores});
+  setTimeout(()=>{
+    r.phase='lobby'; r.round=1; r.drawerIdx=0; r.cur=null;
+    for(const p of r.players.values()) p.score=0;
+    roomSock(r.code).emit('phase',{phase:'lobby'});
+    bcastPlayers(r);
+  },15000);
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  Socket.io
+// ═══════════════════════════════════════════════════════════════
+io.on('connection', socket=>{
+  let R=null; // current room ref
+
+  function emit(ev,data){ socket.emit(ev,data); }
+  function bcast(ev,data){ socket.to(R.code).emit(ev,data); }
+
+  socket.on('createRoom',({name})=>{
+    if(!name?.trim()) return;
+    R=newRoom();
+    R.hostId=socket.id;
+    const n=name.trim().slice(0,12);
+    R.players.set(socket.id,{name:n,score:0,streak:0,connected:true,dcAt:null});
+    R.order=[socket.id];
+    socket.join(R.code);
+    emit('joined',{id:socket.id,roomCode:R.code,isHost:true,
+      phase:'lobby',settings:{maxRounds:R.maxRounds,drawTime:R.drawTime},
+      builtinCats:Object.entries(BUILTIN).map(([n,v])=>({name:n,emoji:v.emoji,words:v.words.map(w=>w.w)})),
+    });
+    bcastPlayers(R);
+  });
+
+  socket.on('joinRoom',({name,roomCode,contribute})=>{
+    const code=(roomCode||'').trim().toUpperCase();
+    if(!name?.trim()) return;
+    const room=rooms.get(code);
+    if(!room) { emit('err','找不到房間，請確認房號'); return; }
+    // reconnect check
+    for(const [oldId,p] of room.players) {
+      if(p.name===name.trim() && !p.connected && p.dcAt && Date.now()-p.dcAt<30000) {
+        room.players.delete(oldId);
+        const oi=room.order.indexOf(oldId);
+        if(oi>=0) room.order[oi]=socket.id;
+        if(room.hostId===oldId) room.hostId=socket.id;
+        room.players.set(socket.id,{...p,connected:true,dcAt:null});
+        socket.join(code); R=room;
+        emit('joined',{id:socket.id,roomCode:code,isHost:socket.id===room.hostId,
+          phase:room.phase,settings:{maxRounds:room.maxRounds,drawTime:room.drawTime},
+          builtinCats:Object.entries(BUILTIN).map(([n,v])=>({name:n,emoji:v.emoji,words:v.words.map(w=>w.w)})),
+          reconnected:true,score:p.score,
+        });
+        if(room.phase==='drawing'){
+          if(room.snap) emit('canvasSnap',room.snap);
+          else if(room.history.length) emit('canvasHistory',room.history);
+          const drawerId=room.order[room.drawerIdx];
+          emit('phase',{phase:'drawing',drawerId,drawerName:room.players.get(drawerId)?.name,
+            cat:room.cur.cat,catEmoji:(BUILTIN[room.cur.cat]?.emoji||'📝'),
+            len:room.cur.word.length,mask:wordMask(room.cur.word)});
+          emit('timer',room.timeLeft);
+        }
+        bcastPlayers(room);
+        io.to(code).emit('chat',{type:'system',text:`${p.name} 重新連線 🔄`});
+        return;
+      }
+    }
+    // new join
+    const n=name.trim().slice(0,12);
+    R=room;
+    socket.join(code);
+    room.players.set(socket.id,{name:n,score:0,streak:0,connected:true,dcAt:null});
+    if(!room.hostId) room.hostId=socket.id;
+    if(room.phase==='lobby') room.order=([...room.players.keys()].filter(id=>room.players.get(id)?.connected));
+    // accept contributed words
+    if(contribute && typeof contribute==='object') {
+      const cleanCats={};
+      for(const [cat,words] of Object.entries(contribute)) {
+        if(typeof cat!=='string'||!Array.isArray(words)) continue;
+        const catName=cat.slice(0,20);
+        cleanCats[catName]=words.slice(0,300).map(e=>({w:String(e.w||e||'').slice(0,10).trim(),syn:(e.syn||[]).map(s=>String(s).slice(0,10))})).filter(e=>e.w.length>=1);
+      }
+      if(Object.keys(cleanCats).length>0) room.contrib.set(socket.id,{name:n,cats:cleanCats});
+    }
+    emit('joined',{id:socket.id,roomCode:code,isHost:socket.id===room.hostId,
+      phase:room.phase,settings:{maxRounds:room.maxRounds,drawTime:room.drawTime},
+      builtinCats:Object.entries(BUILTIN).map(([n,v])=>({name:n,emoji:v.emoji,words:v.words.map(w=>w.w)})),
+    });
+    if(room.phase==='drawing'){
+      if(room.snap) emit('canvasSnap',room.snap);
+      else if(room.history.length) emit('canvasHistory',room.history);
+      const drawerId=room.order[room.drawerIdx];
+      emit('phase',{phase:'drawing',drawerId,drawerName:room.players.get(drawerId)?.name,
+        cat:room.cur.cat,catEmoji:(BUILTIN[room.cur.cat]?.emoji||'📝'),
+        len:room.cur.word.length,mask:wordMask(room.cur.word)});
+      emit('timer',room.timeLeft);
+    }
+    bcastPlayers(room);
+    io.to(code).emit('chat',{type:'system',text:`${n} 加入了遊戲 🎉`});
+    // tell new player who else is here for WebRTC
+    for(const [pid,p] of room.players) {
+      if(pid!==socket.id&&p.connected) emit('rtcNewPeer',{id:pid,name:p.name});
+    }
+    bcast('rtcNewPeer',{id:socket.id,name:n});
+  });
+
+  socket.on('startGame',()=>{
+    if(!R||socket.id!==R.hostId||R.phase!=='lobby') return;
+    const online=[...R.players.entries()].filter(([,p])=>p.connected);
+    if(online.length<2){emit('err','至少需要 2 位玩家');return;}
+    R.order=online.map(([id])=>id); R.round=1; R.drawerIdx=0;
+    for(const p of R.players.values()) p.score=0;
+    roomSock(R.code).emit('gameStart',{round:1,maxRounds:R.maxRounds});
+    startWordSelect(R);
+  });
+
+  socket.on('selectWord',({word})=>{
+    if(!R||R.phase!=='wordSelect') return;
+    if(socket.id!==R.order[R.drawerIdx]) return;
+    beginDraw(R,word);
+  });
+
+  socket.on('draw',(batch)=>{
+    if(!R||R.phase!=='drawing'||socket.id!==R.order[R.drawerIdx]) return;
+    R.history.push(batch);
+    if(R.history.length>3000) R.history=R.history.slice(-1500);
+    bcast('draw',batch);
+    R.lastAct=Date.now();
+  });
+
+  socket.on('clearCanvas',()=>{
+    if(!R||socket.id!==R.order[R.drawerIdx]) return;
+    R.history=[]; R.snap=null;
+    bcast('clearCanvas');
+  });
+
+  socket.on('canvasSnap',(dataUrl)=>{
+    if(!R||socket.id!==R.order[R.drawerIdx]) return;
+    R.snap=dataUrl; R.history=[];
+  });
+
+  socket.on('guess',({text})=>{
+    if(!R||R.phase!=='drawing'||!text?.trim()) return;
+    const drawerId=R.order[R.drawerIdx];
+    if(socket.id===drawerId||R.guessed.has(socket.id)) return;
+    const name=R.players.get(socket.id)?.name||'?';
+    if(checkAnswer(text,R.cur)){
+      R.guessed.add(socket.id);
+      // 是自己貢獻的詞不給分
+      const isOwnWord = R.cur.contribId===socket.id;
+      const curStreak = R.players.get(socket.id)?.streak||0;
+      const newStreak = curStreak+1;
+      // Phase 2 計分倍率
+      const diffMult = R.cur.d===3?1.5:R.cur.d===2?1.25:1;    // 難度加成
+      const streakMult = newStreak>=3?1.5:1;                    // 連猜加成
+      const lastMult = R.isLastTurn?2:1;                        // 最後一題×2
+      const basePts = Math.max(10,Math.round((R.timeLeft/R.drawTime)*150));
+      const pts = isOwnWord ? 0 : Math.round(basePts*diffMult*streakMult*lastMult);
+      const drawerPts = Math.round(30*diffMult*lastMult);
+      if(pts>0) R.players.get(socket.id).score+=pts;
+      if(pts>0 && R.players.get(drawerId)) R.players.get(drawerId).score+=drawerPts;
+      if(!isOwnWord && R.players.get(socket.id)) R.players.get(socket.id).streak=newStreak;
+      roomSock(R.code).emit('chat',{type:'correct',playerId:socket.id,name,pts,isOwnWord,
+        streak:newStreak,diffMult,streakMult,lastMult});
+      emit('youGuessed',{word:R.cur.word,pts,isOwnWord,streak:newStreak,isLastTurn:R.isLastTurn,diffMult,streakMult});
+      bcastPlayers(R);
+      if(checkAllGuessed(R)) endTurn(R,true);
+    } else if(isNear(text,R.cur,R)){
+      emit('chat',{type:'near',text:'接近了！繼續猜 🔥'});
+      bcast('chat',{type:'guess',name,text:text.trim()});
+    } else {
+      roomSock(R.code).emit('chat',{type:'guess',name,text:text.trim()});
+    }
+  });
+
+  socket.on('updateSettings',({maxRounds,drawTime,selCats})=>{
+    if(!R||socket.id!==R.hostId||R.phase!=='lobby') return;
+    if(maxRounds>=1&&maxRounds<=10) R.maxRounds=+maxRounds;
+    if(drawTime>=30&&drawTime<=180) R.drawTime=+drawTime;
+    if(selCats) R.selCats=selCats;
+    roomSock(R.code).emit('settings',{maxRounds:R.maxRounds,drawTime:R.drawTime,selCats:R.selCats});
+  });
+
+  // WebRTC signaling relay
+  socket.on('rtcOffer',({to,offer})=>{ io.to(to).emit('rtcOffer',{from:socket.id,offer}); });
+  socket.on('rtcAnswer',({to,answer})=>{ io.to(to).emit('rtcAnswer',{from:socket.id,answer}); });
+  socket.on('rtcIce',({to,candidate})=>{ io.to(to).emit('rtcIce',{from:socket.id,candidate}); });
+  socket.on('rtcReady',()=>{
+    // 玩家開啟語音後通知同房其他人來建立連線
+    if(!R) return;
+    socket.to(R.code).emit('rtcNewPeer',{id:socket.id,name:R.players.get(socket.id)?.name});
+  });
+
+  socket.on('disconnect',()=>{
+    if(!R) return;
+    const p=R.players.get(socket.id);
+    if(!p) return;
+    p.connected=false; p.dcAt=Date.now();
+    if(socket.id===R.hostId){
+      const next=[...R.players.entries()].find(([id,pp])=>id!==socket.id&&pp.connected);
+      R.hostId=next?next[0]:null;
+      if(R.hostId) io.to(R.hostId).emit('becameHost');
+    }
+    roomSock(R.code).emit('chat',{type:'system',text:`${p.name} 離線了`});
+    roomSock(R.code).emit('rtcPeerLeft',{id:socket.id});
+    bcastPlayers(R);
+    if(R.phase==='drawing'||R.phase==='wordSelect'){
+      const drawerId=R.order[R.drawerIdx];
+      if(socket.id===drawerId){
+        clearInterval(R.timer);
+        roomSock(R.code).emit('chat',{type:'system',text:'畫手離線，跳過本回合'});
+        setTimeout(()=>advanceTurn(R),2000);
+      } else if(checkAllGuessed(R)) endTurn(R,true);
+    }
+  });
+});
+
+const PORT=process.env.PORT||3000;
+server.listen(PORT,'0.0.0.0',()=>{
+  const os=require('os');
+  console.log('\n🎨 畫猜遊戲伺服器啟動！');
+  console.log(`   本機：http://localhost:${PORT}`);
+  for(const ifaces of Object.values(os.networkInterfaces()))
+    for(const i of ifaces) if(i.family==='IPv4'&&!i.internal)
+      console.log(`   區網：http://${i.address}:${PORT}`);
+  console.log('\n將網址傳給朋友即可一起玩！\n');
+});
