@@ -436,6 +436,7 @@ input:focus,select:focus,textarea:focus{border-color:var(--accent2)}
       </div>
       <button class="top-btn" id="btn-sound-top" onclick="toggleSound()" title="音效">🔊</button>
       <button class="top-btn" id="btn-voice-top" onclick="toggleVoice()" title="語音">🎤</button>
+      <button class="top-btn" onclick="socket.emit('syncState')" title="重新同步">🔄</button>
       <button class="top-btn" onclick="leaveRoom()" title="離開" style="color:var(--red)">🚪</button>
     </div>
   </div>
@@ -515,6 +516,8 @@ input:focus,select:focus,textarea:focus{border-color:var(--accent2)}
 
 <!-- 語音麥克風指示 -->
 <div class="mic-ind" id="mic-ind" onclick="toggleMute()">🎤</div>
+<!-- 連線狀態 -->
+<div id="conn-status" style="position:fixed;bottom:4px;left:8px;font-size:10px;color:var(--ink-mute);z-index:999;pointer-events:none;font-family:monospace">⏳ 連線中</div>
 
 <script src="/socket.io/socket.io.js"></script>
 <script>
@@ -522,7 +525,7 @@ input:focus,select:focus,textarea:focus{border-color:var(--accent2)}
 // ═══════════════════════════════════════════════════════════════
 //  狀態
 // ═══════════════════════════════════════════════════════════════
-const socket = io({transports:['websocket','polling'],upgrade:true});
+const socket = io({transports:['polling','websocket'],upgrade:true});
 const S = {
   id:null, roomCode:null, isHost:false, phase:'lobby',
   drawTime:80, maxRounds:3, drawerId:null, myName:null, guessed:false,
@@ -573,6 +576,9 @@ socket.on('joined',d=>{
   if(d.reconnected) addChat({type:'system',text:'已重新連線，分數保留 ✅'});
 });
 socket.on('err',msg=>{document.getElementById('join-err').textContent=msg;});
+socket.on('connect',()=>{const el=document.getElementById('conn-status');if(el){el.textContent='🟢 '+socket.id?.slice(0,6);el.style.color='var(--green)';}});
+socket.on('disconnect',()=>{const el=document.getElementById('conn-status');if(el){el.textContent='🔴 斷線';el.style.color='var(--red)';}});
+socket.on('connect_error',(e)=>{const el=document.getElementById('conn-status');if(el){el.textContent='⚠️ '+e.message.slice(0,20);el.style.color='var(--red)';}});
 socket.on('players',renderPlayers);
 socket.on('settings',d=>{
   S.drawTime=d.drawTime; S.maxRounds=d.maxRounds;

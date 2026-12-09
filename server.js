@@ -574,6 +574,27 @@ io.on('connection', socket=>{
     }
   });
 
+  // 客戶端可以請求重新同步遊戲狀態
+  socket.on('syncState',()=>{
+    if(!R) return;
+    if(R.phase==='wordSelect'){
+      const drawerId=R.order[R.drawerIdx];
+      emit('phase',{phase:'wordSelect',drawerId,drawerName:R.players.get(drawerId)?.name});
+      emit('timer',R.timeLeft);
+    } else if(R.phase==='drawing'){
+      if(R.snap) emit('canvasSnap',R.snap);
+      else if(R.history.length) emit('canvasHistory',R.history);
+      const drawerId=R.order[R.drawerIdx];
+      emit('phase',{phase:'drawing',drawerId,drawerName:R.players.get(drawerId)?.name,
+        cat:R.cur.cat,catEmoji:(BUILTIN[R.cur.cat]?.emoji||'📝'),
+        len:R.cur.word.length,mask:wordMask(R.cur.word),d:R.cur.d,isLastTurn:R.isLastTurn});
+      emit('timer',R.timeLeft);
+      if(socket.id===R.order[R.drawerIdx])
+        emit('yourWord',{word:R.cur.word,cat:R.cur.cat,catEmoji:(BUILTIN[R.cur.cat]?.emoji||'📝'),d:R.cur.d});
+    }
+    bcastPlayers(R);
+  });
+
   socket.on('updateSettings',({maxRounds,drawTime,selCats})=>{
     if(!R||socket.id!==R.hostId||R.phase!=='lobby') return;
     if(maxRounds>=1&&maxRounds<=10) R.maxRounds=+maxRounds;
