@@ -203,6 +203,9 @@ function newRoom() {
     contrib: new Map(), // id → {name, cats:{catName:[{w,syn}]}}
     selCats:'all',
     isLastTurn:false,
+    mode:'normal',       // 'normal' | 'quick' | 'team'
+    hintEnabled:false,
+    teams:null,          // {socketId:'A'|'B'} for team mode
     lastAct: Date.now(),
   };
   rooms.set(code, room);
@@ -292,6 +295,7 @@ function bcastPlayers(r) {
   const list=[...r.players.entries()].filter(([,p])=>p.connected).map(([id,p])=>({
     id, name:p.name, score:p.score, streak:p.streak||0, avatar:p.avatar||p.name,
     isDrawing:id===drawerId, isHost:id===r.hostId,
+    team: r.teams?.[id]||null,
   }));
   io.to(r.code).emit('players',list);
 }
@@ -315,10 +319,11 @@ function startWordSelect(r) {
   if (r.drawerIdx>=r.order.length) { endGame(r); return; }
   const drawerId=r.order[r.drawerIdx];
   r.opts=pickOpts(r);
-  roomSock(r.code).emit('phase',{phase:'wordSelect',drawerId,drawerName:r.players.get(drawerId).name});
+  roomSock(r.code).emit('phase',{phase:'wordSelect',drawerId,drawerName:r.players.get(drawerId).name,mode:r.mode});
   // 只傳給畫手，含實際詞（其他人看不到）
   io.to(drawerId).emit('wordOpts', r.opts.map(o=>({word:o.w,cat:o.cat,d:o.d,catEmoji:(BUILTIN[o.cat]?.emoji||'📝')})));
-  tick(r,15, t=>io.to(drawerId).emit('timer',t), ()=>beginDraw(r,r.opts[0].w));
+  const selTime = r.mode==='quick' ? 8 : 15;
+  tick(r, selTime, t=>io.to(drawerId).emit('timer',t), ()=>beginDraw(r,r.opts[0].w));
 }
 
 function beginDraw(r, word) {
@@ -328,18 +333,19 @@ function beginDraw(r, word) {
   r.used.add(word);
   r.phase='drawing';
   const drawerId=r.order[r.drawerIdx];
+  const actualDrawTime = r.mode==='quick' ? 25 : r.drawTime;
   io.to(drawerId).emit('yourWord',{word,cat:item.cat,catEmoji:(BUILTIN[item.cat]?.emoji||'📝'),d:item.d||1});
   // 其他人只收類別+長度+掩碼，不收答案
   roomSock(r.code).emit('phase',{
     phase:'drawing', drawerId, drawerName:r.players.get(drawerId)?.name,
     cat:item.cat, catEmoji:(BUILTIN[item.cat]?.emoji||'📝'), len:word.length, mask:wordMask(word),
-    d:item.d||1, isLastTurn:r.isLastTurn,
+    d:item.d||1, isLastTurn:r.isLastTurn, drawTime:actualDrawTime, mode:r.mode,
   });
   let hinted=false;
-  tick(r, r.drawTime,
+  tick(r, actualDrawTime,
     t=>{
       roomSock(r.code).emit('timer',t);
-      if(!hinted && t<=Math.floor(r.drawTime/2)){hinted=true; roomSock(r.code).emit('hint',wordHint(word));}
+      if(r.hintEnabled && !hinted && t<=Math.floor(actualDrawTime/2)){hinted=true; roomSock(r.code).emit('hint',wordHint(word));}
     },
     ()=>endTurn(r,false)
   );
@@ -369,11 +375,20 @@ function endTurn(r, allGuessed) {
     if(!r.guessed.has(id)) { const p=r.players.get(id); if(p) p.streak=0; }
   }
 
+  // 計算團隊總分
+  let teamScores=null;
+  if(r.teams){
+    const totals={A:0,B:0};
+    for(const [id,p] of r.players) if(r.teams[id]) totals[r.teams[id]]+=p.score;
+    teamScores=totals;
+  }
   roomSock(r.code).emit('roundEnd',{
     word: r.cur?.word, cat: r.cur?.cat, drawerPenalty,
-    scores:[...r.players.entries()].filter(([,p])=>p.connected).map(([id,p])=>({id,name:p.name,score:p.score,streak:p.streak||0})),
+    scores:[...r.players.entries()].filter(([,p])=>p.connected).map(([id,p])=>({id,name:p.name,score:p.score,streak:p.streak||0,team:r.teams?.[id]||null})),
+    teamScores,
   });
-  setTimeout(()=>advanceTurn(r),5000);
+  const roundEndDelay = r.mode==='quick' ? 2000 : 5000;
+  setTimeout(()=>advanceTurn(r), roundEndDelay);
 }
 
 function advanceTurn(r) {
@@ -419,7 +434,7 @@ io.on('connection', socket=>{
     R.order=[socket.id];
     socket.join(R.code);
     emit('joined',{id:socket.id,roomCode:R.code,isHost:true,
-      phase:'lobby',settings:{maxRounds:R.maxRounds,drawTime:R.drawTime},
+      phase:'lobby',settings:{maxRounds:R.maxRounds,drawTime:R.drawTime,mode:R.mode,hintEnabled:R.hintEnabled},
       builtinCats:Object.entries(BUILTIN).map(([n,v])=>({name:n,emoji:v.emoji,words:v.words.map(w=>w.w)})),
     });
     bcastPlayers(R);
@@ -446,7 +461,7 @@ io.on('connection', socket=>{
         room.players.set(socket.id,{...p,connected:true,dcAt:null});
         socket.join(code); R=room;
         emit('joined',{id:socket.id,roomCode:code,isHost:socket.id===room.hostId,
-          phase:room.phase,settings:{maxRounds:room.maxRounds,drawTime:room.drawTime},
+          phase:room.phase,settings:{maxRounds:room.maxRounds,drawTime:room.drawTime,mode:room.mode,hintEnabled:room.hintEnabled},
           builtinCats:Object.entries(BUILTIN).map(([n,v])=>({name:n,emoji:v.emoji,words:v.words.map(w=>w.w)})),
           reconnected:true,score:p.score,
         });
@@ -487,7 +502,7 @@ io.on('connection', socket=>{
       if(Object.keys(cleanCats).length>0) room.contrib.set(socket.id,{name:n,cats:cleanCats});
     }
     emit('joined',{id:socket.id,roomCode:code,isHost:socket.id===room.hostId,
-      phase:room.phase,settings:{maxRounds:room.maxRounds,drawTime:room.drawTime},
+      phase:room.phase,settings:{maxRounds:room.maxRounds,drawTime:room.drawTime,mode:room.mode,hintEnabled:room.hintEnabled},
       builtinCats:Object.entries(BUILTIN).map(([n,v])=>({name:n,emoji:v.emoji,words:v.words.map(w=>w.w)})),
     });
     if(room.phase==='wordSelect'){
@@ -517,7 +532,12 @@ io.on('connection', socket=>{
     if(online.length<2){emit('err','至少需要 2 位玩家');return;}
     R.order=online.map(([id])=>id); R.round=1; R.drawerIdx=0;
     for(const p of R.players.values()) p.score=0;
-    roomSock(R.code).emit('gameStart',{round:1,maxRounds:R.maxRounds});
+    // 團隊模式：交替分配隊伍
+    if(R.mode==='team'){
+      R.teams={};
+      R.order.forEach((id,i)=>{ R.teams[id]=i%2===0?'A':'B'; });
+    } else { R.teams=null; }
+    roomSock(R.code).emit('gameStart',{round:1,maxRounds:R.maxRounds,mode:R.mode});
     startWordSelect(R);
   });
 
@@ -550,6 +570,10 @@ io.on('connection', socket=>{
     if(!R||R.phase!=='drawing'||!text?.trim()) return;
     const drawerId=R.order[R.drawerIdx];
     if(socket.id===drawerId||R.guessed.has(socket.id)) return;
+    // 團隊模式：同隊不能猜
+    if(R.mode==='team'&&R.teams&&R.teams[socket.id]&&R.teams[drawerId]&&R.teams[socket.id]===R.teams[drawerId]){
+      emit('chat',{type:'system',text:'同隊不能猜哦 😄'}); return;
+    }
     const name=R.players.get(socket.id)?.name||'?';
     if(checkAnswer(text,R.cur)){
       R.guessed.add(socket.id);
@@ -601,12 +625,14 @@ io.on('connection', socket=>{
     bcastPlayers(R);
   });
 
-  socket.on('updateSettings',({maxRounds,drawTime,selCats})=>{
+  socket.on('updateSettings',({maxRounds,drawTime,selCats,mode,hintEnabled})=>{
     if(!R||socket.id!==R.hostId||R.phase!=='lobby') return;
     if(maxRounds>=1&&maxRounds<=10) R.maxRounds=+maxRounds;
     if(drawTime>=30&&drawTime<=180) R.drawTime=+drawTime;
     if(selCats) R.selCats=selCats;
-    roomSock(R.code).emit('settings',{maxRounds:R.maxRounds,drawTime:R.drawTime,selCats:R.selCats});
+    if(['normal','quick','team'].includes(mode)) R.mode=mode;
+    if(typeof hintEnabled==='boolean') R.hintEnabled=hintEnabled;
+    roomSock(R.code).emit('settings',{maxRounds:R.maxRounds,drawTime:R.drawTime,selCats:R.selCats,mode:R.mode,hintEnabled:R.hintEnabled});
   });
 
   // WebRTC signaling relay

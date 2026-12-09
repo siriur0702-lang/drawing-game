@@ -406,7 +406,19 @@ input:focus,select:focus,textarea:focus{border-color:var(--accent2)}
           <option value="80" selected>80 秒</option><option value="100">100 秒</option><option value="120">120 秒</option>
         </select>
       </div>
+      <div style="grid-column:1/-1">
+        <div class="settings-label">遊戲模式</div>
+        <select id="set-mode" onchange="updateSettings()" style="width:100%">
+          <option value="normal">🎨 一般模式</option>
+          <option value="quick">⚡ 快問快答（25 秒/輪，快速換人）</option>
+          <option value="team">👥 團隊對戰（紅隊 vs 藍隊）</option>
+        </select>
+      </div>
     </div>
+    <label style="display:flex;align-items:center;gap:7px;cursor:pointer;font-size:13px;margin-top:8px">
+      <input type="checkbox" id="chk-hint" style="width:14px;height:14px;accent-color:var(--accent2)" onchange="updateSettings()">
+      時間到一半時顯示提示字（預設關閉）
+    </label>
   </div>
   <div>
     <div class="section-title">選類別</div>
@@ -470,6 +482,7 @@ input:focus,select:focus,textarea:focus{border-color:var(--accent2)}
       <div class="hint-cat" id="hint-cat"></div>
       <div class="hint-word" id="hint-word">等待開始…</div>
     </div>
+    <div id="mode-badge" style="font-size:11px;font-weight:900;color:var(--accent2);flex-shrink:0"></div>
     <div id="last-turn-banner" class="last-turn-banner" style="display:none">⭐ 最後一題！×2</div>
     <div class="drawing-info">
       <div class="drawing-label">正在畫</div>
@@ -574,7 +587,7 @@ const socket = io({transports:['websocket','polling'],reconnectionDelay:1000,rec
 const S = {
   id:null, roomCode:null, isHost:false, phase:'lobby',
   drawTime:80, maxRounds:3, drawerId:null, myName:null, guessed:false,
-  isLastTurn:false, curDiff:1,
+  isLastTurn:false, curDiff:1, mode:'normal',
 };
 const gameGuessed = new Set();
 let soundOn = true;
@@ -596,9 +609,11 @@ function getContribute(){
 // ═══════════════════════════════════════════════════════════════
 socket.on('joined',d=>{
   S.id=d.id; S.roomCode=d.roomCode; S.isHost=d.isHost;
-  S.drawTime=d.settings.drawTime; S.maxRounds=d.settings.maxRounds;
+  S.drawTime=d.settings.drawTime; S.maxRounds=d.settings.maxRounds; S.mode=d.settings.mode||'normal';
+  const sm=document.getElementById('set-mode'); if(sm) sm.value=S.mode;
+  const ch=document.getElementById('chk-hint'); if(ch) ch.checked=!!d.settings.hintEnabled;
   document.getElementById('lob-code').textContent=d.roomCode;
-  ['set-rounds','set-time'].forEach(id=>document.getElementById(id).disabled=!d.isHost);
+  ['set-rounds','set-time','set-mode','chk-hint'].forEach(id=>{const el=document.getElementById(id);if(el)el.disabled=!d.isHost;});
   document.getElementById('lob-settings').style.opacity=d.isHost?'1':'0.6';
   document.getElementById('btn-start').disabled=!d.isHost;
   if(d.roomCode) history.replaceState(null,'','?r='+d.roomCode);
@@ -632,9 +647,11 @@ socket.on('disconnect',()=>{});
 socket.on('connect_error',()=>{});
 socket.on('players',renderPlayers);
 socket.on('settings',d=>{
-  S.drawTime=d.drawTime; S.maxRounds=d.maxRounds;
+  S.drawTime=d.drawTime; S.maxRounds=d.maxRounds; S.mode=d.mode||'normal';
   document.getElementById('set-rounds').value=d.maxRounds;
   document.getElementById('set-time').value=d.drawTime;
+  const sm=document.getElementById('set-mode'); if(sm) sm.value=S.mode;
+  const ch=document.getElementById('chk-hint'); if(ch) ch.checked=!!d.hintEnabled;
 });
 function dbg(msg){}
 // 每 3 秒強制修正 UI 狀態
@@ -657,11 +674,15 @@ setInterval(()=>{
     }
   }
 },3000);
-socket.on('gameStart',()=>{
+socket.on('gameStart',d=>{
   dbg('gameStart');
+  if(d?.mode) S.mode=d.mode;
   showScreen('s-game');
   document.getElementById('chat-log').innerHTML='';
   gameGuessed.clear();
+  // 顯示模式標示
+  const mb=document.getElementById('mode-badge');
+  if(mb) mb.textContent=S.mode==='quick'?'⚡ 快問快答':S.mode==='team'?'👥 團隊對戰':'';
 });
 socket.on('phase',d=>{
   dbg('phase:'+d.phase);
@@ -689,6 +710,8 @@ socket.on('phase',d=>{
     showScreen('s-game');
     hideModal('m-wordsel'); S.guessed=false; gameGuessed.clear();
     S.isLastTurn=d.isLastTurn||false; S.curDiff=d.d||1;
+    if(d.drawTime) S.drawTime=d.drawTime;
+    if(d.mode) S.mode=d.mode;
     document.getElementById('drawing-name').textContent=d.drawerName||'-';
     const diffStr=d.d===3?' ⭐⭐⭐':d.d===2?' ⭐⭐':'';
     document.getElementById('hint-cat').textContent=(d.catEmoji||'')+(d.cat?' '+d.cat+' ・ ':' ')+d.len+' 個字'+diffStr;
@@ -805,7 +828,7 @@ socket.on('becameHost',()=>{
   S.isHost=true;
   document.getElementById('btn-start').disabled=false;
   document.getElementById('lob-settings').style.opacity='1';
-  ['set-rounds','set-time'].forEach(id=>document.getElementById(id).disabled=false);
+  ['set-rounds','set-time','set-mode','chk-hint'].forEach(id=>{const el=document.getElementById(id);if(el)el.disabled=false;});
   addChat({type:'system',text:'你成為了房主 👑'});
 });
 // WebRTC
@@ -868,7 +891,9 @@ function copyLink(){
 }
 function startGame(){socket.emit('startGame');}
 function updateSettings(){
-  socket.emit('updateSettings',{maxRounds:+document.getElementById('set-rounds').value,drawTime:+document.getElementById('set-time').value,selCats:S.selectedCats.size>0?[...S.selectedCats]:'all'});
+  const mode=document.getElementById('set-mode')?.value||'normal';
+  const hintEnabled=document.getElementById('chk-hint')?.checked||false;
+  socket.emit('updateSettings',{maxRounds:+document.getElementById('set-rounds').value,drawTime:+document.getElementById('set-time').value,selCats:S.selectedCats.size>0?[...S.selectedCats]:'all',mode,hintEnabled});
 }
 
 let lastPlayers=[], builtinWords={};
@@ -892,11 +917,21 @@ function renderLobbyPlayers(list){
 function renderGamePlayers(list){
   const el=document.getElementById('game-players');if(!el) return;
   el.innerHTML='';
+  // 團隊模式：先顯示隊伍總分
+  if(S.mode==='team'&&list.some(p=>p.team)){
+    const totA=list.filter(p=>p.team==='A').reduce((s,p)=>s+p.score,0);
+    const totB=list.filter(p=>p.team==='B').reduce((s,p)=>s+p.score,0);
+    const bar=document.createElement('div');
+    bar.style.cssText='display:flex;justify-content:space-around;padding:4px 2px;font-size:11px;font-weight:900;border-bottom:1px dashed var(--border);margin-bottom:3px;flex-shrink:0';
+    bar.innerHTML=`<span style="color:#ef5350">🔴 ${totA}</span><span style="color:#1976d2">🔵 ${totB}</span>`;
+    el.appendChild(bar);
+  }
   for(const p of list){
     const div=document.createElement('div');
     div.className='gp-item'+(p.isDrawing?' drawing':'')+(gameGuessed.has(p.id)?' guessed':'');
     const sf=p.streak>=3?`<span class="streak-fire">🔥×${p.streak}</span>`:p.streak>=2?`<span class="streak-fire">🔥</span>`:'';
-    div.innerHTML=`<div class="gp-avatar-sm">${genAvatar(p.avatar||p.name,30)}</div><div class="gp-name">${p.name}${p.id===S.id?' (我)':''}${sf}</div><div class="gp-score">${p.score}</div>`;
+    const teamBadge=p.team==='A'?'<span style="color:#ef5350;font-size:9px;font-weight:900">🔴</span>':p.team==='B'?'<span style="color:#1976d2;font-size:9px;font-weight:900">🔵</span>':'';
+    div.innerHTML=`${teamBadge}<div class="gp-avatar-sm">${genAvatar(p.avatar||p.name,30)}</div><div class="gp-name">${p.name}${p.id===S.id?' (我)':''}${sf}</div><div class="gp-score">${p.score}</div>`;
     el.appendChild(div);
   }
 }
