@@ -489,6 +489,7 @@ input:focus,select:focus,textarea:focus{border-color:var(--accent2)}
   <div class="game-body" id="game-body">
     <div class="game-players" id="game-players"></div>
     <div class="game-canvas-wrap">
+      <div id="drawer-word-bar" style="display:none;background:var(--accent2);color:#fff;text-align:center;font-weight:900;font-size:16px;padding:5px 10px;flex-shrink:0;letter-spacing:2px"></div>
       <div class="canvas-container">
         <canvas id="canvas" width="800" height="560"></canvas>
       </div>
@@ -719,6 +720,9 @@ socket.on('yourWord',d=>{
   document.getElementById('hint-word').textContent=d.word;
   const diffStr=d.d===3?' ⭐⭐⭐（高分）':d.d===2?' ⭐⭐（中分）':'';
   document.getElementById('hint-cat').textContent=(d.catEmoji||'')+' 你在畫：'+d.word+diffStr;
+  // 畫手題目提示條（畫布正上方，醒目顯示）
+  const bar=document.getElementById('drawer-word-bar');
+  if(bar){ bar.textContent='✏️ 你在畫：'+d.word+(d.catEmoji?' ('+d.catEmoji+d.cat+')':''); bar.style.display='block'; }
 });
 socket.on('hint',mask=>{
   if(S.id!==S.drawerId) document.getElementById('hint-word').textContent=mask;
@@ -1210,6 +1214,8 @@ function setDrawMode(isDrawer){
   if(isDrawer){ga.classList.remove('visible');gm.classList.remove('visible');}
   else if(!S.guessed){ga.classList.add('visible');gm.classList.remove('visible');}
   canvas.style.cursor=isDrawer?'crosshair':'default';
+  // 非畫手時隱藏題目提示條
+  if(!isDrawer){ const bar=document.getElementById('drawer-word-bar'); if(bar) bar.style.display='none'; }
 }
 
 // ═══════════════════════════════════════════════════════════════
