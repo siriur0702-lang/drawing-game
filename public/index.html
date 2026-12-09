@@ -585,12 +585,15 @@ socket.on('settings',d=>{
   document.getElementById('set-rounds').value=d.maxRounds;
   document.getElementById('set-time').value=d.drawTime;
 });
+function dbg(msg){const el=document.getElementById('conn-status');if(el)el.textContent='🟢 '+msg;}
 socket.on('gameStart',()=>{
+  dbg('gameStart');
   showScreen('s-game');
   document.getElementById('chat-log').innerHTML='';
   gameGuessed.clear();
 });
 socket.on('phase',d=>{
+  dbg('phase:'+d.phase);
   S.phase=d.phase; if(d.drawerId) S.drawerId=d.drawerId;
   if(d.phase==='lobby'){showScreen('s-lobby');return;}
   if(d.phase==='wordSelect'){
@@ -636,7 +639,7 @@ socket.on('wordOpts',opts=>{
 });
 socket.on('yourWord',d=>{
   hideModal('m-wordsel'); // 防禦：確保選題彈窗關掉
-  if(S.phase==='wordSelect'){ S.phase='drawing'; setDrawMode(true); }
+  if(S.phase!=='drawing'){ S.phase='drawing'; setDrawMode(true); }
   document.getElementById('hint-word').textContent=d.word;
   const diffStr=d.d===3?' ⭐⭐⭐（高分）':d.d===2?' ⭐⭐（中分）':'';
   document.getElementById('hint-cat').textContent=(d.catEmoji||'')+' 你在畫：'+d.word+diffStr;
@@ -656,8 +659,8 @@ socket.on('timer',t=>{
 });
 socket.on('draw',batch=>{
   if(S.id!==S.drawerId){
-    // 防禦：如果 phase=drawing 漏收，收到第一個 draw 就強制切換狀態
-    if(S.phase==='wordSelect'){
+    // 防禦：只要收到 draw 但不在 drawing 狀態，強制切換
+    if(S.phase!=='drawing'){
       hideModal('m-wordsel');
       S.phase='drawing';
       setDrawMode(false);
