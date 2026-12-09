@@ -334,7 +334,15 @@ function beginDraw(r, word) {
   r.phase='drawing';
   const drawerId=r.order[r.drawerIdx];
   const actualDrawTime = r.mode==='quick' ? 25 : r.drawTime;
-  io.to(drawerId).emit('yourWord',{word,cat:item.cat,catEmoji:(BUILTIN[item.cat]?.emoji||'📝'),d:item.d||1});
+  // 團隊模式：同隊所有人都收到題目（都可以畫）
+  if(r.mode==='team'&&r.teams){
+    for(const [id,p] of r.players){
+      if(p.connected&&r.teams[id]===r.teams[drawerId])
+        io.to(id).emit('yourWord',{word,cat:item.cat,catEmoji:(BUILTIN[item.cat]?.emoji||'📝'),d:item.d||1});
+    }
+  } else {
+    io.to(drawerId).emit('yourWord',{word,cat:item.cat,catEmoji:(BUILTIN[item.cat]?.emoji||'📝'),d:item.d||1});
+  }
   // 其他人只收類別+長度+掩碼，不收答案
   roomSock(r.code).emit('phase',{
     phase:'drawing', drawerId, drawerName:r.players.get(drawerId)?.name,
@@ -547,8 +555,17 @@ io.on('connection', socket=>{
     beginDraw(R,word);
   });
 
+  // 判斷是否有畫圖權限（自己是畫手，或團隊模式下同隊）
+  function canDraw(){
+    if(!R||R.phase!=='drawing') return false;
+    const drawerId=R.order[R.drawerIdx];
+    if(socket.id===drawerId) return true;
+    if(R.mode==='team'&&R.teams) return R.teams[socket.id]&&R.teams[socket.id]===R.teams[drawerId];
+    return false;
+  }
+
   socket.on('draw',(batch)=>{
-    if(!R||R.phase!=='drawing'||socket.id!==R.order[R.drawerIdx]) return;
+    if(!canDraw()) return;
     R.history.push(batch);
     if(R.history.length>3000) R.history=R.history.slice(-1500);
     bcast('draw',batch);
@@ -556,13 +573,13 @@ io.on('connection', socket=>{
   });
 
   socket.on('clearCanvas',()=>{
-    if(!R||socket.id!==R.order[R.drawerIdx]) return;
+    if(!R||!canDraw()) return;
     R.history=[]; R.snap=null;
     bcast('clearCanvas');
   });
 
   socket.on('canvasSnap',(dataUrl)=>{
-    if(!R||socket.id!==R.order[R.drawerIdx]) return;
+    if(!canDraw()) return;
     R.snap=dataUrl; R.history=[];
   });
 
