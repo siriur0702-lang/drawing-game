@@ -7,7 +7,7 @@ const crypto = require('crypto');
 
 const app = express();
 const server = http.createServer(app);
-const io = new Server(server, { cors: { origin: '*' }, maxHttpBufferSize: 4e6, pingInterval: 10000, pingTimeout: 5000 });
+const io = new Server(server, { cors: { origin: '*' }, maxHttpBufferSize: 4e6, pingInterval: 25000, pingTimeout: 20000 });
 app.use(express.static(path.join(__dirname, 'public')));
 
 // ═══════════════════════════════════════════════════════════════

@@ -263,10 +263,48 @@ input:focus,select:focus,textarea:focus{border-color:var(--accent2)}
 
 /* ═══ 手機 ══════════════════════════════════════════════════ */
 @media(max-width:680px){
-  .game-body{grid-template-columns:0 1fr 0}
-  .game-players,.game-chat{display:none}
-  .game-body.show-side .game-players{display:flex;position:fixed;inset:0;top:auto;height:55vh;z-index:40;width:100%}
-  .game-body.show-chat .game-chat{display:flex;position:fixed;inset:0;top:auto;height:55vh;z-index:40;width:100%}
+  /* 遊戲畫面：畫布上方佔55%，下方左側玩家列、右側聊天 */
+  .game-body{
+    display:grid!important;
+    grid-template-areas:"canvas canvas" "players chat";
+    grid-template-columns:38% 62%;
+    grid-template-rows:55% 45%;
+    height:100%;
+  }
+  .game-canvas-wrap{grid-area:canvas;overflow:hidden}
+  .game-players{
+    grid-area:players;
+    display:flex!important;
+    overflow-y:auto;
+    border-right:none;
+    border-top:2px dashed var(--border);
+    padding:4px;
+    gap:3px;
+  }
+  .game-chat{
+    grid-area:chat;
+    display:flex!important;
+    border-top:2px dashed var(--border);
+    border-left:2px dashed var(--border);
+  }
+  /* 猜題框固定在右下 */
+  .guess-area.visible{
+    position:fixed;bottom:0;right:0;left:38%;
+    z-index:30;
+    background:var(--panel);
+    border-top:2px dashed var(--border);
+    display:flex;
+  }
+  .guessed-msg.visible{
+    position:fixed;bottom:0;right:0;left:38%;
+    z-index:30;
+    display:block;
+  }
+  /* 聊天log底部留空間給猜題框 */
+  .game-chat .chat-log{padding-bottom:52px}
+  /* 隱藏舊版切換按鈕 */
+  .mob-btn-row{display:none!important}
+  /* Lobby */
   #s-lobby{flex-direction:column}
   .lobby-side{width:100%;border-left:none;border-top:2px dashed var(--border);display:flex;flex-direction:row;flex-wrap:wrap;gap:10px;padding:12px}
   .lobby-side .btn-start{flex:1;min-width:140px}
@@ -274,7 +312,15 @@ input:focus,select:focus,textarea:focus{border-color:var(--accent2)}
   .hint-word{font-size:16px}
   .timer-wrap{width:40px;height:40px}
   .timer-num{font-size:11px}
-  .mob-btn-row{display:flex!important}
+  /* 玩家項目精簡 */
+  .gp-item{padding:4px 5px}
+  .gp-name{font-size:11px}
+  .gp-score{font-size:10px;min-width:22px}
+  /* 畫布工具列精簡 */
+  .toolbar{padding:4px 6px;gap:4px}
+  .tool-btn{width:28px;height:28px;font-size:12px}
+  .color-btn{width:18px;height:18px}
+  .size-btn{width:28px;height:28px}
 }
 .mob-btn-row{display:none;gap:5px}
 .mob-btn{background:var(--panel);border:1.5px solid var(--border);color:var(--ink);padding:5px 10px;font-size:12px;border-radius:4px}
@@ -525,7 +571,7 @@ input:focus,select:focus,textarea:focus{border-color:var(--accent2)}
 // ═══════════════════════════════════════════════════════════════
 //  狀態
 // ═══════════════════════════════════════════════════════════════
-const socket = io({transports:['polling','websocket'],upgrade:true});
+const socket = io({transports:['websocket','polling'],reconnectionDelay:1000,reconnectionDelayMax:5000});
 const S = {
   id:null, roomCode:null, isHost:false, phase:'lobby',
   drawTime:80, maxRounds:3, drawerId:null, myName:null, guessed:false,
@@ -579,9 +625,10 @@ socket.on('err',msg=>{document.getElementById('join-err').textContent=msg;});
 socket.on('connect',()=>{
   const el=document.getElementById('conn-status');
   if(el){el.textContent='🟢 '+socket.id?.slice(0,6);el.style.color='var(--green)';}
-  // 重連後自動重新加入房間
+  // 重連後自動重新加入房間，並在 1 秒後請求同步遊戲狀態
   if(S.roomCode&&S.myName){
     socket.emit('joinRoom',{name:S.myName,roomCode:S.roomCode,avatar:getMyAvatar()});
+    setTimeout(()=>{ if(S.phase==='drawing'||S.phase==='wordSelect') socket.emit('syncState'); },1000);
   }
 });
 socket.on('disconnect',()=>{const el=document.getElementById('conn-status');if(el){el.textContent='🔴 斷線';el.style.color='var(--red)';}});
@@ -593,14 +640,26 @@ socket.on('settings',d=>{
   document.getElementById('set-time').value=d.drawTime;
 });
 function dbg(msg){const el=document.getElementById('conn-status');if(el)el.textContent='🟢 '+msg+' me='+S.id?.slice(0,4)+' dr='+S.drawerId?.slice(0,4);}
-// 每 2 秒強制修正 UI 狀態
+// 每 3 秒強制修正 UI 狀態
+let _syncThrottle=0;
 setInterval(()=>{
   if(S.phase==='drawing'){
     if(!document.getElementById('s-game').classList.contains('active')) showScreen('s-game');
     hideModal('m-wordsel');
     setDrawMode(S.id===S.drawerId);
+    // 若 toolbar 與 guess-area 都隱藏（不可能正確狀態），自動請求伺服器重新同步
+    const tb=document.getElementById('toolbar');
+    const ga=document.getElementById('guess-area');
+    const gm=document.getElementById('guessed-msg');
+    const tbHidden=!tb||tb.style.display==='none'||tb.style.display==='';
+    const gaHidden=!ga.classList.contains('visible');
+    const gmHidden=!gm.classList.contains('visible');
+    if(tbHidden&&gaHidden&&gmHidden){
+      const now=Date.now();
+      if(now-_syncThrottle>8000){ _syncThrottle=now; socket.emit('syncState'); }
+    }
   }
-},2000);
+},3000);
 socket.on('gameStart',()=>{
   dbg('gameStart');
   showScreen('s-game');
