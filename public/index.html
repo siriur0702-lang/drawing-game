@@ -1640,6 +1640,7 @@ async function toggleVoice(){
     try{localStream=await navigator.mediaDevices.getUserMedia({audio:true,video:false});}
     catch(e){alert('無法存取麥克風：'+e.message);return;}
     voiceOn=true;
+    watchTrackEnded(); // 監聽軌道中斷
     document.getElementById('btn-voice').textContent='🔇 關閉語音';
     document.getElementById('btn-voice-top').classList.add('active');
     document.getElementById('voice-status').textContent='🟢 已連線';
@@ -1660,10 +1661,75 @@ function newPC(remoteId){
   const pc=new RTCPeerConnection(ICE);peers.set(remoteId,pc);
   if(localStream)localStream.getTracks().forEach(t=>pc.addTrack(t,localStream));
   pc.onicecandidate=e=>{if(e.candidate)socket.emit('rtcIce',{to:remoteId,candidate:e.candidate});};
-  pc.ontrack=e=>{let a=document.getElementById('au'+remoteId);if(!a){a=document.createElement('audio');a.id='au'+remoteId;a.autoplay=true;document.body.appendChild(a);}a.srcObject=e.streams[0];};
+  pc.ontrack=e=>{let a=document.getElementById('au'+remoteId);if(!a){a=document.createElement('audio');a.id='au'+remoteId;a.autoplay=true;document.body.appendChild(a);}a.srcObject=e.streams[0];renderVoicePeers();};
   pc.onconnectionstatechange=()=>{if(pc.connectionState==='failed'||pc.connectionState==='closed')closePeer(remoteId);renderVoicePeers();};
+  // ICE 斷線時 5 秒後嘗試 ICE restart
+  pc.oniceconnectionstatechange=()=>{
+    if(pc.iceConnectionState==='disconnected'){
+      setTimeout(()=>{
+        if(peers.get(remoteId)===pc&&pc.iceConnectionState==='disconnected'){
+          // 嘗試 ICE restart
+          pc.createOffer({iceRestart:true}).then(o=>pc.setLocalDescription(o)).then(()=>socket.emit('rtcOffer',{to:remoteId,offer:pc.localDescription})).catch(()=>closePeer(remoteId));
+        }
+      },4000);
+    }
+    renderVoicePeers();
+  };
   return pc;
 }
+
+// ─── 語音軌道中斷偵測（iOS 背景切出後 track 會 ended）──────────
+function watchTrackEnded(){
+  if(!localStream) return;
+  localStream.getAudioTracks().forEach(track=>{
+    track.addEventListener('ended',()=>{
+      if(!voiceOn) return;
+      // 無法靜默重啟（需使用者手勢），通知玩家
+      voiceOn=false; localStream=null;
+      peers.forEach((_,id)=>closePeer(id));
+      document.getElementById('btn-voice').textContent='🎤 開啟語音';
+      document.getElementById('btn-voice-top')?.classList.remove('active');
+      document.getElementById('voice-status').textContent='⚠️ 麥克風中斷，請重啟';
+      addChat({type:'system',text:'麥克風被系統中斷，請點 🎤 重新開啟語音'});
+      renderVoicePeers();
+    });
+  });
+}
+
+// ─── 切回前台恢復機制 ───────────────────────────────────────────
+document.addEventListener('visibilitychange',async()=>{
+  if(document.visibilityState!=='visible') return;
+  // 1. 恢復 AudioContext
+  if(audioCtx&&audioCtx.state==='suspended'){try{await audioCtx.resume();}catch{}}
+  // 2. 語音若開著，檢查音軌是否被 OS 中斷
+  if(voiceOn&&localStream){
+    const tracks=localStream.getAudioTracks();
+    const allEnded=tracks.length===0||tracks.every(t=>t.readyState==='ended');
+    if(allEnded){
+      voiceOn=false; localStream=null;
+      peers.forEach((_,id)=>closePeer(id));
+      document.getElementById('btn-voice').textContent='🎤 開啟語音';
+      document.getElementById('btn-voice-top')?.classList.remove('active');
+      document.getElementById('voice-status').textContent='⚠️ 麥克風中斷，請重啟';
+      addChat({type:'system',text:'麥克風被系統中斷，請點 🎤 重新開啟語音'});
+      renderVoicePeers();
+      return;
+    }
+    // 3. 重連失效的 RTCPeerConnection
+    for(const [id,pc] of [...peers]){
+      const bad=pc.connectionState==='failed'||pc.iceConnectionState==='failed';
+      if(bad){
+        closePeer(id);
+        const info=lastPlayers.find(p=>p.id===id);
+        if(info) rtcInitiate(id,info.name);
+      }
+    }
+  }
+  // 4. Socket 重連後同步狀態（socket.on('connect') 已處理，這裡補保底）
+  if(S.roomCode&&S.myName&&!socket.connected){
+    socket.connect();
+  }
+});
 async function rtcInitiate(id,name){if(!voiceOn) return;const pc=newPC(id);const offer=await pc.createOffer();await pc.setLocalDescription(offer);socket.emit('rtcOffer',{to:id,offer});}
 async function rtcAnswer(fromId,offer){if(!voiceOn) return;const pc=newPC(fromId);await pc.setRemoteDescription(offer);const ans=await pc.createAnswer();await pc.setLocalDescription(ans);socket.emit('rtcAnswer',{to:fromId,answer:ans});}
 function closePeer(id){const pc=peers.get(id);if(pc)pc.close();peers.delete(id);const a=document.getElementById('au'+id);if(a)a.remove();renderVoicePeers();}
