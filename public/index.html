@@ -155,7 +155,7 @@ input:focus,select:focus,textarea:focus{border-color:var(--accent2)}
 @keyframes shake{0%,100%{transform:rotate(-2deg)}50%{transform:rotate(2deg)}}
 @media (prefers-reduced-motion:reduce){ .timer-wrap.urgent .timer-num{animation:none;color:var(--red)} }
 .hint-box{flex:1;text-align:center;min-width:0}
-.hint-cat{font-size:11px;color:var(--ink-mute);font-weight:700}
+.hint-cat{font-size:11px;color:var(--ink-mute);font-weight:700;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .hint-word{font-size:24px;font-weight:900;letter-spacing:5px;color:var(--accent2);font-family:monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .drawing-info{text-align:right;flex-shrink:0}
 .drawing-label{font-size:10px;color:var(--ink-mute);font-weight:700}
@@ -306,9 +306,14 @@ input:focus,select:focus,textarea:focus{border-color:var(--accent2)}
   .lobby-side{width:100%;border-left:none;border-top:2px dashed var(--border);display:flex;flex-direction:row;flex-wrap:wrap;gap:10px;padding:12px}
   .lobby-side .btn-start{flex:1;min-width:140px}
   .lobby-side>div{flex:1;min-width:140px}
-  .hint-word{font-size:16px}
-  .timer-wrap{width:40px;height:40px}
+  .hint-word{font-size:16px;letter-spacing:3px}
+  .hint-cat{font-size:10px}
+  .timer-wrap{width:38px;height:38px}
   .timer-num{font-size:11px}
+  .game-top{gap:7px;padding:6px 8px}
+  .drawing-info{display:none}
+  .top-btn{width:30px;height:30px;font-size:14px}
+  .top-btns{gap:4px}
   /* 玩家項目精簡 */
   .gp-item{padding:4px 5px}
   .gp-name{font-size:11px}
