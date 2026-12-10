@@ -362,7 +362,12 @@ function beginDraw(r, word) {
 
 function checkAllGuessed(r) {
   const drawerId=r.order[r.drawerIdx];
-  const others=r.order.filter(id=>id!==drawerId&&r.players.get(id)?.connected);
+  let others=r.order.filter(id=>id!==drawerId&&r.players.get(id)?.connected);
+  // 團隊模式：只有對隊才需要猜，同隊不算
+  if(r.mode==='team'&&r.teams){
+    const drawerTeam=r.teams[drawerId];
+    others=others.filter(id=>r.teams[id]!==drawerTeam);
+  }
   return others.length>0 && others.every(id=>r.guessed.has(id));
 }
 

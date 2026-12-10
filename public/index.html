@@ -766,15 +766,10 @@ socket.on('timer',t=>{
   }
 });
 socket.on('draw',batch=>{
-  if(S.id!==S.drawerId){
-    // 防禦：只要收到 draw 但不在 drawing 狀態，強制切換
-    if(S.phase!=='drawing'){
-      hideModal('m-wordsel');
-      S.phase='drawing';
-      setDrawMode(false);
-    }
-    replayBatch(batch);
-  }
+  // socket.io 本身不會 echo 回自己，所以這裡收到的一定是別人畫的（包含團隊隊友）
+  // 防禦：只要收到 draw 但不在 drawing 狀態，強制切換
+  if(S.phase!=='drawing'){hideModal('m-wordsel');S.phase='drawing';setDrawMode(false);}
+  replayBatch(batch);
 });
 socket.on('clearCanvas',()=>clearCanvasLocal());
 socket.on('canvasSnap',url=>{const img=new Image();img.onload=()=>ctx.drawImage(img,0,0,canvas.width,canvas.height);img.src=url;});
