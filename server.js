@@ -205,6 +205,7 @@ function newRoom() {
     isLastTurn:false,
     mode:'normal',       // 'normal' | 'quick' | 'team'
     hintEnabled:false,
+    wrongPenalty:0,      // 猜錯扣分（0=關閉，10=扣10分）
     teams:null,          // {socketId:'A'|'B'} for team mode
     lastAct: Date.now(),
   };
@@ -442,7 +443,7 @@ io.on('connection', socket=>{
     R.order=[socket.id];
     socket.join(R.code);
     emit('joined',{id:socket.id,roomCode:R.code,isHost:true,
-      phase:'lobby',settings:{maxRounds:R.maxRounds,drawTime:R.drawTime,mode:R.mode,hintEnabled:R.hintEnabled},
+      phase:'lobby',settings:{maxRounds:R.maxRounds,drawTime:R.drawTime,mode:R.mode,hintEnabled:R.hintEnabled,wrongPenalty:R.wrongPenalty},
       builtinCats:Object.entries(BUILTIN).map(([n,v])=>({name:n,emoji:v.emoji,words:v.words.map(w=>w.w)})),
     });
     bcastPlayers(R);
@@ -469,7 +470,7 @@ io.on('connection', socket=>{
         room.players.set(socket.id,{...p,connected:true,dcAt:null});
         socket.join(code); R=room;
         emit('joined',{id:socket.id,roomCode:code,isHost:socket.id===room.hostId,
-          phase:room.phase,settings:{maxRounds:room.maxRounds,drawTime:room.drawTime,mode:room.mode,hintEnabled:room.hintEnabled},
+          phase:room.phase,settings:{maxRounds:room.maxRounds,drawTime:room.drawTime,mode:room.mode,hintEnabled:room.hintEnabled,wrongPenalty:room.wrongPenalty},
           builtinCats:Object.entries(BUILTIN).map(([n,v])=>({name:n,emoji:v.emoji,words:v.words.map(w=>w.w)})),
           reconnected:true,score:p.score,
         });
@@ -510,7 +511,7 @@ io.on('connection', socket=>{
       if(Object.keys(cleanCats).length>0) room.contrib.set(socket.id,{name:n,cats:cleanCats});
     }
     emit('joined',{id:socket.id,roomCode:code,isHost:socket.id===room.hostId,
-      phase:room.phase,settings:{maxRounds:room.maxRounds,drawTime:room.drawTime,mode:room.mode,hintEnabled:room.hintEnabled},
+      phase:room.phase,settings:{maxRounds:room.maxRounds,drawTime:room.drawTime,mode:room.mode,hintEnabled:room.hintEnabled,wrongPenalty:room.wrongPenalty},
       builtinCats:Object.entries(BUILTIN).map(([n,v])=>({name:n,emoji:v.emoji,words:v.words.map(w=>w.w)})),
     });
     if(room.phase==='wordSelect'){
@@ -618,6 +619,11 @@ io.on('connection', socket=>{
       bcast('chat',{type:'guess',name,text:text.trim()});
     } else {
       roomSock(R.code).emit('chat',{type:'guess',name,text:text.trim()});
+      if(R.wrongPenalty>0){
+        const wp=R.players.get(socket.id);
+        if(wp){ wp.score=Math.max(0,wp.score-R.wrongPenalty); bcastPlayers(R); }
+        emit('chat',{type:'system',text:`猜錯扣 ${R.wrongPenalty} 分 😬`});
+      }
     }
   });
 
@@ -642,14 +648,15 @@ io.on('connection', socket=>{
     bcastPlayers(R);
   });
 
-  socket.on('updateSettings',({maxRounds,drawTime,selCats,mode,hintEnabled})=>{
+  socket.on('updateSettings',({maxRounds,drawTime,selCats,mode,hintEnabled,wrongPenalty})=>{
     if(!R||socket.id!==R.hostId||R.phase!=='lobby') return;
     if(maxRounds>=1&&maxRounds<=10) R.maxRounds=+maxRounds;
     if(drawTime>=30&&drawTime<=180) R.drawTime=+drawTime;
     if(selCats) R.selCats=selCats;
     if(['normal','quick','team'].includes(mode)) R.mode=mode;
     if(typeof hintEnabled==='boolean') R.hintEnabled=hintEnabled;
-    roomSock(R.code).emit('settings',{maxRounds:R.maxRounds,drawTime:R.drawTime,selCats:R.selCats,mode:R.mode,hintEnabled:R.hintEnabled});
+    if(typeof wrongPenalty==='number'&&wrongPenalty>=0) R.wrongPenalty=wrongPenalty;
+    roomSock(R.code).emit('settings',{maxRounds:R.maxRounds,drawTime:R.drawTime,selCats:R.selCats,mode:R.mode,hintEnabled:R.hintEnabled,wrongPenalty:R.wrongPenalty});
   });
 
   // WebRTC signaling relay
@@ -668,9 +675,16 @@ io.on('connection', socket=>{
     if(!p) return;
     p.connected=false; p.dcAt=Date.now();
     if(socket.id===R.hostId){
-      const next=[...R.players.entries()].find(([id,pp])=>id!==socket.id&&pp.connected);
-      R.hostId=next?next[0]:null;
-      if(R.hostId) io.to(R.hostId).emit('becameHost');
+      // 30秒寬限：手機切出APP再回來不馬上換房主
+      const dcId=socket.id;
+      setTimeout(()=>{
+        if(!R||R.players.get(dcId)?.connected) return; // 已重連，不換
+        const next=[...R.players.entries()].find(([id,pp])=>id!==dcId&&pp.connected);
+        if(R.hostId===dcId){
+          R.hostId=next?next[0]:null;
+          if(R.hostId) io.to(R.hostId).emit('becameHost');
+        }
+      },30000);
     }
     roomSock(R.code).emit('chat',{type:'system',text:`${p.name} 離線了`});
     roomSock(R.code).emit('rtcPeerLeft',{id:socket.id});
