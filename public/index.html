@@ -410,10 +410,18 @@ input:focus,select:focus,textarea:focus{border-color:var(--accent2)}
       </div>
       <div style="grid-column:1/-1">
         <div class="settings-label">遊戲模式</div>
-        <select id="set-mode" onchange="updateSettings()" style="width:100%">
+        <select id="set-mode" onchange="onModeChange()" style="width:100%">
           <option value="normal">🎨 一般模式</option>
           <option value="quick">⚡ 快問快答（25 秒/輪，快速換人）</option>
-          <option value="team">👥 團隊對戰（紅隊 vs 藍隊）</option>
+          <option value="team">👥 團隊對戰（全隊投票選詞、共同繪圖）</option>
+        </select>
+      </div>
+      <div id="team-count-row" style="display:none">
+        <div class="settings-label">隊伍數量</div>
+        <select id="set-teamcount" onchange="updateSettings()" style="width:100%">
+          <option value="2">2 隊（紅 vs 藍）</option>
+          <option value="3">3 隊（紅 藍 綠）</option>
+          <option value="4">4 隊（紅 藍 綠 橙）</option>
         </select>
       </div>
     </div>
@@ -531,6 +539,7 @@ input:focus,select:focus,textarea:focus{border-color:var(--accent2)}
         <button class="tool-btn" id="btn-line" onclick="setTool('line',this)" title="直線">╱</button>
         <button class="tool-btn" id="btn-rect" onclick="setTool('rect',this)" title="方形">▭</button>
         <button class="tool-btn" id="btn-circle" onclick="setTool('circle',this)" title="圓形">◯</button>
+        <button class="tool-btn" id="btn-triangle" onclick="setTool('triangle',this)" title="三角形">△</button>
         <div class="toolbar-sep"></div>
         <button class="tool-btn" id="btn-fill" onclick="setTool('fill',this)" title="填色桶">🪣</button>
         <button class="tool-btn" id="btn-eraser" onclick="toggleEraser()" title="橡皮擦">🧹</button>
@@ -561,7 +570,9 @@ input:focus,select:focus,textarea:focus{border-color:var(--accent2)}
   <div class="modal-sub" id="ws-sub"></div>
   <div class="ws-timer" id="ws-timer">15</div>
   <div class="word-opts" id="ws-opts"></div>
-  <div id="ws-waiting" style="display:none;font-size:40px;padding:12px">🖌️<br><span style="font-size:14px;color:var(--ink-mute)">等待畫手選題…</span></div>
+  <!-- 團隊投票說明 -->
+  <div id="ws-vote-hint" style="display:none;font-size:12px;color:var(--ink-mute);margin-top:4px">點選投票，全隊投完立即開始</div>
+  <div id="ws-waiting" style="display:none;font-size:40px;padding:12px">🖌️<br><span style="font-size:14px;color:var(--ink-mute)">等待繪圖隊選題…</span></div>
 </div>
 </div>
 
@@ -595,6 +606,12 @@ input:focus,select:focus,textarea:focus{border-color:var(--accent2)}
 //  狀態
 // ═══════════════════════════════════════════════════════════════
 const socket = io({transports:['websocket','polling'],reconnectionDelay:1000,reconnectionDelayMax:5000});
+const TEAM_COLORS={
+  A:{name:'紅',color:'#ef5350',emoji:'🔴'},
+  B:{name:'藍',color:'#1976d2',emoji:'🔵'},
+  C:{name:'綠',color:'#43a047',emoji:'🟢'},
+  D:{name:'橙',color:'#fb8c00',emoji:'🟠'},
+};
 const S = {
   id:null, roomCode:null, isHost:false, phase:'lobby',
   drawTime:80, maxRounds:3, drawerId:null, myName:null, guessed:false,
@@ -624,8 +641,10 @@ socket.on('joined',d=>{
   const sm=document.getElementById('set-mode'); if(sm) sm.value=S.mode;
   const ch=document.getElementById('chk-hint'); if(ch) ch.checked=!!d.settings.hintEnabled;
   const cp=document.getElementById('sel-penalty'); if(cp) cp.value=d.settings.wrongPenalty||0;
+  const stc=document.getElementById('set-teamcount'); if(stc) stc.value=d.settings.teamCount||2;
+  document.getElementById('team-count-row').style.display=S.mode==='team'?'':'none';
   document.getElementById('lob-code').textContent=d.roomCode;
-  ['set-rounds','set-time','set-mode','chk-hint','sel-penalty'].forEach(id=>{const el=document.getElementById(id);if(el)el.disabled=!d.isHost;});
+  ['set-rounds','set-time','set-mode','chk-hint','sel-penalty','set-teamcount'].forEach(id=>{const el=document.getElementById(id);if(el)el.disabled=!d.isHost;});
   document.getElementById('lob-settings').style.opacity=d.isHost?'1':'0.6';
   document.getElementById('btn-start').disabled=!d.isHost;
   if(d.roomCode) history.replaceState(null,'','?r='+d.roomCode);
@@ -665,6 +684,8 @@ socket.on('settings',d=>{
   const sm=document.getElementById('set-mode'); if(sm) sm.value=S.mode;
   const ch=document.getElementById('chk-hint'); if(ch) ch.checked=!!d.hintEnabled;
   const cp2=document.getElementById('sel-penalty'); if(cp2) cp2.value=d.wrongPenalty||0;
+  const stc2=document.getElementById('set-teamcount'); if(stc2) stc2.value=d.teamCount||2;
+  document.getElementById('team-count-row').style.display=S.mode==='team'?'':'none';
 });
 function dbg(msg){}
 // 每 3 秒強制修正 UI 狀態
@@ -707,13 +728,19 @@ socket.on('phase',d=>{
     document.getElementById('hint-word').textContent='選題中…';
     document.getElementById('hint-cat').textContent='';
     hideModal('m-roundend');
-    if(S.id===d.drawerId){
-      document.getElementById('ws-title').textContent='選一個詞來畫！';
+    // 團隊模式：判斷自己是否屬於繪圖隊
+    const myTeam=lastPlayers.find(p=>p.id===S.id)?.team;
+    const isDrawingTeam=d.mode==='team'&&d.drawingTeam&&myTeam===d.drawingTeam;
+    if(S.id===d.drawerId||isDrawingTeam){
+      document.getElementById('ws-title').textContent=d.mode==='team'?'你的隊伍投票選題！':'選一個詞來畫！';
       document.getElementById('ws-waiting').style.display='none';
       document.getElementById('ws-opts').style.display='grid';
+      document.getElementById('ws-vote-hint').style.display=d.mode==='team'?'block':'none';
     } else {
-      document.getElementById('ws-title').textContent=`${d.drawerName} 正在選題…`;
+      const teamLabel=d.drawingTeam?` ${TEAM_COLORS[d.drawingTeam]?.name||d.drawingTeam}隊`:'';
+      document.getElementById('ws-title').textContent=`${teamLabel} 正在投票選題…`;
       document.getElementById('ws-opts').style.display='none';
+      document.getElementById('ws-vote-hint').style.display='none';
       document.getElementById('ws-waiting').style.display='block';
     }
     document.getElementById('ws-timer').textContent='15';
@@ -735,17 +762,29 @@ socket.on('phase',d=>{
     clearCanvasLocal(); setDrawMode(S.id===d.drawerId);
   }
 });
+let _wordOptsData=[];
 socket.on('wordOpts',opts=>{
+  _wordOptsData=opts;
   const el=document.getElementById('ws-opts');
   el.innerHTML='';
-  for(const o of opts){
+  opts.forEach((o,idx)=>{
     const diff=['','⭐','⭐⭐','⭐⭐⭐'][o.d]||'';
     const btn=document.createElement('div');
-    btn.className='word-opt';
-    btn.innerHTML=`<div class="wo-emoji">${o.catEmoji||'📝'}</div><div class="wo-cat">${o.cat}</div><div class="wo-word">${o.word}</div><div class="wo-diff">${diff}</div>`;
-    btn.onclick=()=>{socket.emit('selectWord',{word:o.word});hideModal('m-wordsel');};
+    btn.className='word-opt'; btn.dataset.idx=idx;
+    btn.innerHTML=`<div class="wo-emoji">${o.catEmoji||'📝'}</div><div class="wo-cat">${o.cat}</div><div class="wo-word">${o.word}</div><div class="wo-diff">${diff}</div><div class="wo-votes" id="wv${idx}" style="font-size:11px;color:var(--accent2);font-weight:900;min-height:14px"></div>`;
+    if(S.mode==='team'){
+      btn.onclick=()=>{ socket.emit('voteWord',{wordIndex:idx}); document.querySelectorAll('.word-opt').forEach(b=>b.style.borderColor=''); btn.style.borderColor='var(--accent2)'; };
+    } else {
+      btn.onclick=()=>{socket.emit('selectWord',{word:o.word});hideModal('m-wordsel');};
+    }
     el.appendChild(btn);
-  }
+  });
+});
+socket.on('voteUpdate',counts=>{
+  counts.forEach((c,i)=>{
+    const el=document.getElementById('wv'+i);
+    if(el) el.textContent=c>0?'▲'.repeat(c):'';
+  });
 });
 socket.on('yourWord',d=>{
   hideModal('m-wordsel'); // 防禦：確保選題彈窗關掉
@@ -839,7 +878,7 @@ socket.on('becameHost',()=>{
   S.isHost=true;
   document.getElementById('btn-start').disabled=false;
   document.getElementById('lob-settings').style.opacity='1';
-  ['set-rounds','set-time','set-mode','chk-hint','sel-penalty'].forEach(id=>{const el=document.getElementById(id);if(el)el.disabled=false;});
+  ['set-rounds','set-time','set-mode','chk-hint','sel-penalty','set-teamcount'].forEach(id=>{const el=document.getElementById(id);if(el)el.disabled=false;});
   addChat({type:'system',text:'你成為了房主 👑'});
 });
 // WebRTC
@@ -901,11 +940,17 @@ function copyLink(){
   navigator.clipboard.writeText(url).then(()=>{const b=event.target;b.textContent='✅ 已複製！';setTimeout(()=>b.textContent='📋 複製連結分享給朋友',1500);}).catch(()=>prompt('複製此連結：',url));
 }
 function startGame(){socket.emit('startGame');}
+function onModeChange(){
+  const mode=document.getElementById('set-mode')?.value||'normal';
+  document.getElementById('team-count-row').style.display=mode==='team'?'':'none';
+  updateSettings();
+}
 function updateSettings(){
   const mode=document.getElementById('set-mode')?.value||'normal';
   const hintEnabled=document.getElementById('chk-hint')?.checked||false;
   const wrongPenalty=+(document.getElementById('sel-penalty')?.value||0);
-  socket.emit('updateSettings',{maxRounds:+document.getElementById('set-rounds').value,drawTime:+document.getElementById('set-time').value,selCats:S.selectedCats.size>0?[...S.selectedCats]:'all',mode,hintEnabled,wrongPenalty});
+  const teamCount=+(document.getElementById('set-teamcount')?.value||2);
+  socket.emit('updateSettings',{maxRounds:+document.getElementById('set-rounds').value,drawTime:+document.getElementById('set-time').value,selCats:S.selectedCats.size>0?[...S.selectedCats]:'all',mode,hintEnabled,wrongPenalty,teamCount});
 }
 
 let lastPlayers=[], builtinWords={};
@@ -929,20 +974,24 @@ function renderLobbyPlayers(list){
 function renderGamePlayers(list){
   const el=document.getElementById('game-players');if(!el) return;
   el.innerHTML='';
-  // 團隊模式：先顯示隊伍總分
+  // 團隊模式：先顯示隊伍總分（支援 2-4 隊）
   if(S.mode==='team'&&list.some(p=>p.team)){
-    const totA=list.filter(p=>p.team==='A').reduce((s,p)=>s+p.score,0);
-    const totB=list.filter(p=>p.team==='B').reduce((s,p)=>s+p.score,0);
+    const teams=[...new Set(list.map(p=>p.team).filter(Boolean))].sort();
     const bar=document.createElement('div');
-    bar.style.cssText='display:flex;justify-content:space-around;padding:4px 2px;font-size:11px;font-weight:900;border-bottom:1px dashed var(--border);margin-bottom:3px;flex-shrink:0';
-    bar.innerHTML=`<span style="color:#ef5350">🔴 ${totA}</span><span style="color:#1976d2">🔵 ${totB}</span>`;
+    bar.style.cssText='display:flex;justify-content:space-around;padding:4px 2px;font-size:11px;font-weight:900;border-bottom:1px dashed var(--border);margin-bottom:3px;flex-shrink:0;flex-wrap:wrap;gap:2px';
+    teams.forEach(t=>{
+      const tot=list.filter(p=>p.team===t).reduce((s,p)=>s+p.score,0);
+      const tc=TEAM_COLORS[t]||{emoji:'',name:t,color:'#888'};
+      bar.innerHTML+=`<span style="color:${tc.color}">${tc.emoji}${tc.name} ${tot}</span>`;
+    });
     el.appendChild(bar);
   }
   for(const p of list){
     const div=document.createElement('div');
     div.className='gp-item'+(p.isDrawing?' drawing':'')+(gameGuessed.has(p.id)?' guessed':'');
     const sf=p.streak>=3?`<span class="streak-fire">🔥×${p.streak}</span>`:p.streak>=2?`<span class="streak-fire">🔥</span>`:'';
-    const teamBadge=p.team==='A'?'<span style="color:#ef5350;font-size:9px;font-weight:900">🔴</span>':p.team==='B'?'<span style="color:#1976d2;font-size:9px;font-weight:900">🔵</span>':'';
+    const tc=p.team?TEAM_COLORS[p.team]:null;
+    const teamBadge=tc?`<span style="color:${tc.color};font-size:9px;font-weight:900">${tc.emoji}</span>`:'';
     div.innerHTML=`${teamBadge}<div class="gp-avatar-sm">${genAvatar(p.avatar||p.name,30)}</div><div class="gp-name">${p.name}${p.id===S.id?' (我)':''}${sf}</div><div class="gp-score">${p.score}</div>`;
     el.appendChild(div);
   }
@@ -1245,6 +1294,7 @@ function moveDraw(e){if(!drawing||(S.id!==S.drawerId&&!isOnDrawerTeam())) return
     if(curTool==='rect') ctx.strokeRect(shapeStartX,shapeStartY,x-shapeStartX,y-shapeStartY);
     else if(curTool==='circle'){const rx=Math.abs(x-shapeStartX)/2,ry=Math.abs(y-shapeStartY)/2;ctx.ellipse(shapeStartX+(x-shapeStartX)/2,shapeStartY+(y-shapeStartY)/2,Math.max(1,rx),Math.max(1,ry),0,0,Math.PI*2);ctx.stroke();}
     else if(curTool==='line'){ctx.moveTo(shapeStartX,shapeStartY);ctx.lineTo(x,y);ctx.stroke();}
+    else if(curTool==='triangle'){const mx=(shapeStartX+x)/2;ctx.moveTo(mx,shapeStartY);ctx.lineTo(x,y);ctx.lineTo(shapeStartX,y);ctx.closePath();ctx.stroke();}
     ctx.lineJoin='round';
   }
 }
@@ -1274,6 +1324,7 @@ function replayBatch(batch){
     else if(pt.t==='rect'){ctx.strokeStyle=pt.c;ctx.lineWidth=pt.z;ctx.lineJoin='miter';ctx.strokeRect(pt.x1*W,pt.y1*H,(pt.x2-pt.x1)*W,(pt.y2-pt.y1)*H);ctx.lineJoin='round';}
     else if(pt.t==='circle'){const rx=Math.abs(pt.x2-pt.x1)*W/2,ry=Math.abs(pt.y2-pt.y1)*H/2;ctx.strokeStyle=pt.c;ctx.lineWidth=pt.z;ctx.beginPath();ctx.ellipse((pt.x1+pt.x2)*W/2,(pt.y1+pt.y2)*H/2,Math.max(1,rx),Math.max(1,ry),0,0,Math.PI*2);ctx.stroke();}
     else if(pt.t==='line'){ctx.strokeStyle=pt.c;ctx.lineWidth=pt.z;ctx.beginPath();ctx.moveTo(pt.x1*W,pt.y1*H);ctx.lineTo(pt.x2*W,pt.y2*H);ctx.stroke();}
+    else if(pt.t==='triangle'){const mx=(pt.x1+pt.x2)*W/2;ctx.strokeStyle=pt.c;ctx.lineWidth=pt.z;ctx.lineJoin='miter';ctx.beginPath();ctx.moveTo(mx,pt.y1*H);ctx.lineTo(pt.x2*W,pt.y2*H);ctx.lineTo(pt.x1*W,pt.y2*H);ctx.closePath();ctx.stroke();ctx.lineJoin='round';}
     else if(pt.t==='fill'){floodFillCanvas(pt.x*W,pt.y*H,pt.c);}
   }
 }

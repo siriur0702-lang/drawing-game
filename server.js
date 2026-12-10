@@ -206,7 +206,11 @@ function newRoom() {
     mode:'normal',       // 'normal' | 'quick' | 'team'
     hintEnabled:false,
     wrongPenalty:0,      // 猜錯扣分（0=關閉，10=扣10分）
-    teams:null,          // {socketId:'A'|'B'} for team mode
+    teamCount:2,         // 2-4 隊
+    teams:null,          // {socketId:'A'|'B'|'C'|'D'}
+    teamOrder:[],        // 隊伍輪替順序 ['A','B',...]
+    teamTurnIdx:0,       // 當前輪到哪隊
+    votes:{},            // {socketId: wordIndex} 投票
     lastAct: Date.now(),
   };
   rooms.set(code, room);
@@ -282,9 +286,23 @@ function isNear(guess, cur, r) {
   return pool.some(p=>p.cat===cur.cat && normalize(p.w)===g);
 }
 
+// ─── 投票勝者 ─────────────────────────────────────────────────
+function getVoteWinner(r){
+  if(!r.opts?.length) return r.opts[0].w;
+  const counts=[0,0,0];
+  for(const v of Object.values(r.votes)) if(v>=0&&v<r.opts.length) counts[v]++;
+  const max=Math.max(...counts);
+  const tied=counts.map((c,i)=>c===max?i:-1).filter(i=>i>=0);
+  const winIdx=tied[Math.floor(Math.random()*tied.length)];
+  return r.opts[Math.min(winIdx,r.opts.length-1)].w;
+}
+
 // ─── Phase 2：計算是否最後一題 ────────────────────────────────
 function calcIsLastTurn(r) {
   if(r.round < r.maxRounds) return false;
+  if(r.mode==='team'&&r.teamOrder.length>0){
+    return r.teamTurnIdx===r.teamOrder.length-1;
+  }
   for(let i=r.drawerIdx+1; i<r.order.length; i++)
     if(r.players.get(r.order[i])?.connected) return false;
   return true;
@@ -292,10 +310,12 @@ function calcIsLastTurn(r) {
 
 // ─── 廣播 ────────────────────────────────────────────────────
 function bcastPlayers(r) {
+  const drawingTeam=r.mode==='team'&&r.teams?r.teamOrder[r.teamTurnIdx]:null;
   const drawerId=r.order[r.drawerIdx]||null;
   const list=[...r.players.entries()].filter(([,p])=>p.connected).map(([id,p])=>({
     id, name:p.name, score:p.score, streak:p.streak||0, avatar:p.avatar||p.name,
-    isDrawing:id===drawerId, isHost:id===r.hostId,
+    isDrawing: drawingTeam ? r.teams[id]===drawingTeam : id===drawerId,
+    isHost:id===r.hostId,
     team: r.teams?.[id]||null,
   }));
   io.to(r.code).emit('players',list);
@@ -312,19 +332,34 @@ function tick(r, dur, onTick, onEnd) {
 }
 
 function startWordSelect(r) {
-  r.phase='wordSelect'; r.guessed=new Set(); r.history=[]; r.snap=null;
+  r.phase='wordSelect'; r.guessed=new Set(); r.history=[]; r.snap=null; r.votes={};
   r.isLastTurn=calcIsLastTurn(r);
-  // skip offline
-  while (r.drawerIdx<r.order.length && !r.players.get(r.order[r.drawerIdx])?.connected)
-    r.drawerIdx++;
-  if (r.drawerIdx>=r.order.length) { endGame(r); return; }
-  const drawerId=r.order[r.drawerIdx];
   r.opts=pickOpts(r);
-  roomSock(r.code).emit('phase',{phase:'wordSelect',drawerId,drawerName:r.players.get(drawerId).name,mode:r.mode});
-  // 只傳給畫手，含實際詞（其他人看不到）
-  io.to(drawerId).emit('wordOpts', r.opts.map(o=>({word:o.w,cat:o.cat,d:o.d,catEmoji:(BUILTIN[o.cat]?.emoji||'📝')})));
   const selTime = r.mode==='quick' ? 8 : 15;
-  tick(r, selTime, t=>io.to(drawerId).emit('timer',t), ()=>beginDraw(r,r.opts[0].w));
+
+  if(r.mode==='team'&&r.teams&&r.teamOrder.length>0){
+    // 團隊模式：整隊輪流，所有隊員可以投票
+    const drawingTeam=r.teamOrder[r.teamTurnIdx];
+    const teamPlayers=[...r.players.entries()].filter(([id,p])=>p.connected&&r.teams[id]===drawingTeam);
+    if(teamPlayers.length===0){advanceTurn(r);return;}
+    const drawerId=teamPlayers[0][0];
+    r.drawerIdx=r.order.indexOf(drawerId); if(r.drawerIdx<0) r.drawerIdx=0;
+    const wordOpts=r.opts.map(o=>({word:o.w,cat:o.cat,d:o.d,catEmoji:(BUILTIN[o.cat]?.emoji||'📝')}));
+    roomSock(r.code).emit('phase',{phase:'wordSelect',drawerId,drawerName:r.players.get(drawerId)?.name,mode:r.mode,drawingTeam});
+    for(const [id] of teamPlayers) io.to(id).emit('wordOpts',wordOpts);
+    tick(r, selTime,
+      t=>{ for(const [id] of teamPlayers) if(r.players.get(id)?.connected) io.to(id).emit('timer',t); },
+      ()=>beginDraw(r,getVoteWinner(r))
+    );
+  } else {
+    // 一般/快問模式：只有當前畫手選
+    while (r.drawerIdx<r.order.length && !r.players.get(r.order[r.drawerIdx])?.connected) r.drawerIdx++;
+    if (r.drawerIdx>=r.order.length) { endGame(r); return; }
+    const drawerId=r.order[r.drawerIdx];
+    roomSock(r.code).emit('phase',{phase:'wordSelect',drawerId,drawerName:r.players.get(drawerId).name,mode:r.mode,drawingTeam:null});
+    io.to(drawerId).emit('wordOpts', r.opts.map(o=>({word:o.w,cat:o.cat,d:o.d,catEmoji:(BUILTIN[o.cat]?.emoji||'📝')})));
+    tick(r, selTime, t=>io.to(drawerId).emit('timer',t), ()=>beginDraw(r,r.opts[0].w));
+  }
 }
 
 function beginDraw(r, word) {
@@ -333,20 +368,30 @@ function beginDraw(r, word) {
   r.cur={word:item.w, cat:item.cat, syn:item.syn||[], contribId:item.contribId, d:item.d||1};
   r.used.add(word);
   r.phase='drawing';
-  const drawerId=r.order[r.drawerIdx];
   const actualDrawTime = r.mode==='quick' ? 25 : r.drawTime;
-  // 團隊模式：同隊所有人都收到題目（都可以畫）
-  if(r.mode==='team'&&r.teams){
+
+  // 決定 drawerId（代表本隊的第一個連線玩家）
+  let drawerId=r.order[r.drawerIdx];
+  let drawingTeam=null;
+  if(r.mode==='team'&&r.teams&&r.teamOrder.length>0){
+    drawingTeam=r.teamOrder[r.teamTurnIdx];
+    const rep=[...r.players.entries()].find(([id,p])=>p.connected&&r.teams[id]===drawingTeam);
+    if(rep){ drawerId=rep[0]; r.drawerIdx=r.order.indexOf(drawerId); if(r.drawerIdx<0) r.drawerIdx=0; }
+  }
+
+  // 傳題目給有答案權限的人（同隊）
+  if(r.mode==='team'&&r.teams&&drawingTeam){
     for(const [id,p] of r.players){
-      if(p.connected&&r.teams[id]===r.teams[drawerId])
+      if(p.connected&&r.teams[id]===drawingTeam)
         io.to(id).emit('yourWord',{word,cat:item.cat,catEmoji:(BUILTIN[item.cat]?.emoji||'📝'),d:item.d||1});
     }
   } else {
     io.to(drawerId).emit('yourWord',{word,cat:item.cat,catEmoji:(BUILTIN[item.cat]?.emoji||'📝'),d:item.d||1});
   }
-  // 其他人只收類別+長度+掩碼，不收答案
+
+  // 其他人只收類別+長度+掩碼
   roomSock(r.code).emit('phase',{
-    phase:'drawing', drawerId, drawerName:r.players.get(drawerId)?.name,
+    phase:'drawing', drawerId, drawerName:r.players.get(drawerId)?.name, drawingTeam,
     cat:item.cat, catEmoji:(BUILTIN[item.cat]?.emoji||'📝'), len:word.length, mask:wordMask(word),
     d:item.d||1, isLastTurn:r.isLastTurn, drawTime:actualDrawTime, mode:r.mode,
   });
@@ -361,12 +406,13 @@ function beginDraw(r, word) {
 }
 
 function checkAllGuessed(r) {
+  const drawingTeam=r.mode==='team'&&r.teams?r.teamOrder[r.teamTurnIdx]:null;
   const drawerId=r.order[r.drawerIdx];
-  let others=r.order.filter(id=>id!==drawerId&&r.players.get(id)?.connected);
-  // 團隊模式：只有對隊才需要猜，同隊不算
-  if(r.mode==='team'&&r.teams){
-    const drawerTeam=r.teams[drawerId];
-    others=others.filter(id=>r.teams[id]!==drawerTeam);
+  let others=r.order.filter(id=>r.players.get(id)?.connected);
+  if(drawingTeam){
+    others=others.filter(id=>r.teams[id]!==drawingTeam);
+  } else {
+    others=others.filter(id=>id!==drawerId);
   }
   return others.length>0 && others.every(id=>r.guessed.has(id));
 }
@@ -389,11 +435,12 @@ function endTurn(r, allGuessed) {
     if(!r.guessed.has(id)) { const p=r.players.get(id); if(p) p.streak=0; }
   }
 
-  // 計算團隊總分
+  // 計算團隊總分（支援 2-4 隊）
   let teamScores=null;
-  if(r.teams){
-    const totals={A:0,B:0};
-    for(const [id,p] of r.players) if(r.teams[id]) totals[r.teams[id]]+=p.score;
+  if(r.teams&&r.teamOrder.length>0){
+    const totals={};
+    for(const t of r.teamOrder) totals[t]=0;
+    for(const [id,p] of r.players) if(r.teams[id]) totals[r.teams[id]]=(totals[r.teams[id]]||0)+p.score;
     teamScores=totals;
   }
   roomSock(r.code).emit('roundEnd',{
@@ -406,11 +453,20 @@ function endTurn(r, allGuessed) {
 }
 
 function advanceTurn(r) {
-  r.drawerIdx++;
-  if (r.drawerIdx>=r.order.length) {
-    r.drawerIdx=0; r.round++;
-    if (r.round>r.maxRounds) { endGame(r); return; }
-    roomSock(r.code).emit('newRound',{round:r.round,maxRounds:r.maxRounds});
+  if(r.mode==='team'&&r.teams&&r.teamOrder.length>0){
+    r.teamTurnIdx=(r.teamTurnIdx+1)%r.teamOrder.length;
+    if(r.teamTurnIdx===0){
+      r.round++;
+      if(r.round>r.maxRounds){ endGame(r); return; }
+      roomSock(r.code).emit('newRound',{round:r.round,maxRounds:r.maxRounds});
+    }
+  } else {
+    r.drawerIdx++;
+    if(r.drawerIdx>=r.order.length){
+      r.drawerIdx=0; r.round++;
+      if(r.round>r.maxRounds){ endGame(r); return; }
+      roomSock(r.code).emit('newRound',{round:r.round,maxRounds:r.maxRounds});
+    }
   }
   startWordSelect(r);
 }
@@ -448,7 +504,7 @@ io.on('connection', socket=>{
     R.order=[socket.id];
     socket.join(R.code);
     emit('joined',{id:socket.id,roomCode:R.code,isHost:true,
-      phase:'lobby',settings:{maxRounds:R.maxRounds,drawTime:R.drawTime,mode:R.mode,hintEnabled:R.hintEnabled,wrongPenalty:R.wrongPenalty},
+      phase:'lobby',settings:{maxRounds:R.maxRounds,drawTime:R.drawTime,mode:R.mode,hintEnabled:R.hintEnabled,wrongPenalty:R.wrongPenalty,teamCount:R.teamCount},
       builtinCats:Object.entries(BUILTIN).map(([n,v])=>({name:n,emoji:v.emoji,words:v.words.map(w=>w.w)})),
     });
     bcastPlayers(R);
@@ -475,7 +531,7 @@ io.on('connection', socket=>{
         room.players.set(socket.id,{...p,connected:true,dcAt:null});
         socket.join(code); R=room;
         emit('joined',{id:socket.id,roomCode:code,isHost:socket.id===room.hostId,
-          phase:room.phase,settings:{maxRounds:room.maxRounds,drawTime:room.drawTime,mode:room.mode,hintEnabled:room.hintEnabled,wrongPenalty:room.wrongPenalty},
+          phase:room.phase,settings:{maxRounds:room.maxRounds,drawTime:room.drawTime,mode:room.mode,hintEnabled:room.hintEnabled,wrongPenalty:room.wrongPenalty,teamCount:room.teamCount},
           builtinCats:Object.entries(BUILTIN).map(([n,v])=>({name:n,emoji:v.emoji,words:v.words.map(w=>w.w)})),
           reconnected:true,score:p.score,
         });
@@ -516,7 +572,7 @@ io.on('connection', socket=>{
       if(Object.keys(cleanCats).length>0) room.contrib.set(socket.id,{name:n,cats:cleanCats});
     }
     emit('joined',{id:socket.id,roomCode:code,isHost:socket.id===room.hostId,
-      phase:room.phase,settings:{maxRounds:room.maxRounds,drawTime:room.drawTime,mode:room.mode,hintEnabled:room.hintEnabled,wrongPenalty:room.wrongPenalty},
+      phase:room.phase,settings:{maxRounds:room.maxRounds,drawTime:room.drawTime,mode:room.mode,hintEnabled:room.hintEnabled,wrongPenalty:room.wrongPenalty,teamCount:room.teamCount},
       builtinCats:Object.entries(BUILTIN).map(([n,v])=>({name:n,emoji:v.emoji,words:v.words.map(w=>w.w)})),
     });
     if(room.phase==='wordSelect'){
@@ -544,30 +600,53 @@ io.on('connection', socket=>{
     if(!R||socket.id!==R.hostId||R.phase!=='lobby') return;
     const online=[...R.players.entries()].filter(([,p])=>p.connected);
     if(online.length<2){emit('err','至少需要 2 位玩家');return;}
-    R.order=online.map(([id])=>id); R.round=1; R.drawerIdx=0;
+    R.order=online.map(([id])=>id); R.round=1; R.drawerIdx=0; R.teamTurnIdx=0; R.votes={};
     for(const p of R.players.values()) p.score=0;
-    // 團隊模式：交替分配隊伍
+    // 團隊模式：分配隊伍（支援 2-4 隊）
     if(R.mode==='team'){
       R.teams={};
-      R.order.forEach((id,i)=>{ R.teams[id]=i%2===0?'A':'B'; });
-    } else { R.teams=null; }
-    roomSock(R.code).emit('gameStart',{round:1,maxRounds:R.maxRounds,mode:R.mode});
+      const labels=['A','B','C','D'].slice(0,Math.min(R.teamCount,R.order.length));
+      R.teamOrder=labels;
+      R.order.forEach((id,i)=>{ R.teams[id]=labels[i%labels.length]; });
+    } else { R.teams=null; R.teamOrder=[]; }
+    roomSock(R.code).emit('gameStart',{round:1,maxRounds:R.maxRounds,mode:R.mode,teamOrder:R.teamOrder||[]});
     startWordSelect(R);
   });
 
   socket.on('selectWord',({word})=>{
     if(!R||R.phase!=='wordSelect') return;
+    if(R.mode==='team') return; // 團隊模式用 voteWord
     if(socket.id!==R.order[R.drawerIdx]) return;
     beginDraw(R,word);
+  });
+
+  socket.on('voteWord',({wordIndex})=>{
+    if(!R||R.phase!=='wordSelect'||R.mode!=='team') return;
+    if(!R.teams||!R.teamOrder.length) return;
+    const drawingTeam=R.teamOrder[R.teamTurnIdx];
+    if(R.teams[socket.id]!==drawingTeam) return;
+    if(typeof wordIndex!=='number'||wordIndex<0||wordIndex>=R.opts.length) return;
+    R.votes[socket.id]=wordIndex;
+    // 廣播票數給畫手隊伍
+    const counts=[0,0,0];
+    for(const v of Object.values(R.votes)) if(v>=0&&v<3) counts[v]++;
+    for(const [id,p] of R.players) if(p.connected&&R.teams[id]===drawingTeam) io.to(id).emit('voteUpdate',counts);
+    // 全隊投完就直接開始
+    const teamPlayers=[...R.players.entries()].filter(([id,p])=>p.connected&&R.teams[id]===drawingTeam);
+    if(teamPlayers.every(([id])=>R.votes[id]!==undefined)){
+      clearInterval(R.timer);
+      beginDraw(R,getVoteWinner(R));
+    }
   });
 
   // 判斷是否有畫圖權限（自己是畫手，或團隊模式下同隊）
   function canDraw(){
     if(!R||R.phase!=='drawing') return false;
-    const drawerId=R.order[R.drawerIdx];
-    if(socket.id===drawerId) return true;
-    if(R.mode==='team'&&R.teams) return R.teams[socket.id]&&R.teams[socket.id]===R.teams[drawerId];
-    return false;
+    if(R.mode==='team'&&R.teams&&R.teamOrder.length>0){
+      const drawingTeam=R.teamOrder[R.teamTurnIdx];
+      return R.teams[socket.id]===drawingTeam;
+    }
+    return socket.id===R.order[R.drawerIdx];
   }
 
   socket.on('draw',(batch)=>{
@@ -653,7 +732,7 @@ io.on('connection', socket=>{
     bcastPlayers(R);
   });
 
-  socket.on('updateSettings',({maxRounds,drawTime,selCats,mode,hintEnabled,wrongPenalty})=>{
+  socket.on('updateSettings',({maxRounds,drawTime,selCats,mode,hintEnabled,wrongPenalty,teamCount})=>{
     if(!R||socket.id!==R.hostId||R.phase!=='lobby') return;
     if(maxRounds>=1&&maxRounds<=10) R.maxRounds=+maxRounds;
     if(drawTime>=30&&drawTime<=180) R.drawTime=+drawTime;
@@ -661,7 +740,8 @@ io.on('connection', socket=>{
     if(['normal','quick','team'].includes(mode)) R.mode=mode;
     if(typeof hintEnabled==='boolean') R.hintEnabled=hintEnabled;
     if(typeof wrongPenalty==='number'&&wrongPenalty>=0) R.wrongPenalty=wrongPenalty;
-    roomSock(R.code).emit('settings',{maxRounds:R.maxRounds,drawTime:R.drawTime,selCats:R.selCats,mode:R.mode,hintEnabled:R.hintEnabled,wrongPenalty:R.wrongPenalty});
+    if(typeof teamCount==='number'&&[2,3,4].includes(teamCount)) R.teamCount=teamCount;
+    roomSock(R.code).emit('settings',{maxRounds:R.maxRounds,drawTime:R.drawTime,selCats:R.selCats,mode:R.mode,hintEnabled:R.hintEnabled,wrongPenalty:R.wrongPenalty,teamCount:R.teamCount});
   });
 
   // WebRTC signaling relay
